@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2026.10.28-1";
+const BUILD_VERSION = "2026.11.30-1";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -74,7 +74,8 @@ const EXPENSE_CATS = {
     { id: "electricity", label: "⚡ ຄ່າໄຟຟ້າ" }, { id: "water", label: "💧 ຄ່ານ້ຳ" },
     { id: "gas", label: "🔥 ຄ່າແກ໊ສ" }, { id: "marketing", label: "📢 ການຕະຫຼາດ" },
     { id: "delivery", label: "🛵 ຂົນສົ່ງ" }, { id: "supplies", label: "🧽 ຂອງໃຊ້" },
-    { id: "maintenance", label: "🔧 ບຳລຸງຮັກສາ" }, { id: "other_var", label: "📌 ແປຜັນອື່ນໆ" },
+    { id: "maintenance", label: "🔧 ບຳລຸງຮັກສາ" }, { id: "staff_food", label: "🍱 ອາຫານພະນັກງານ" },
+    { id: "other_var", label: "📌 ແປຜັນອື່ນໆ" },
   ],
 };
 const COGS_IDS = ["ingredients", "packaging"];
