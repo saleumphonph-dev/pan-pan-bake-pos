@@ -469,6 +469,25 @@ const fmtDT = (d) => `${fmtDate(d)} ${fmtTime(d)}`;
 // Calculate price including add-ons
 const itemPrice = (item) => item.price + (item.addons || []).reduce((s, a) => s + a.price, 0);
 // Unique key for cart line (item id + addon ids + sweetness)
+// What the new-sale notification says. The total leads the title because a locked
+// phone shows only the first few lines. Lines and names are capped: a push over
+// ~4 KB is rejected outright, and Lao text takes 3 bytes a letter.
+const NOTICE_LINES = 8;
+const saleNotice = (o) => {
+  const num = (n) => new Intl.NumberFormat("lo-LA").format(Math.round(n));
+  const net = Math.max(0, o.items.reduce((a, it) => a + itemPrice(it) * it.qty, 0) - (o.discount || 0));
+  const pay = payInfo(o.payment);
+  const paid = formatKip(pay.free ? 0 : net); // a free bill still lists its items, but nobody paid
+  const lines = o.items.slice(0, NOTICE_LINES).map(it => {
+    const name = String(it.name || it.nameLao || "").trim();
+    const p = itemPrice(it);
+    return `${name.length > 40 ? name.slice(0, 39) + "…" : name}: ${num(p)} × ${it.qty}${it.qty > 1 ? ` = ${num(p * it.qty)}` : ""}`;
+  });
+  if (o.items.length > NOTICE_LINES) lines.push(`+ ອີກ ${o.items.length - NOTICE_LINES} ລາຍການ`);
+  if (o.discount > 0) lines.push(`ສ່ວນຫຼຸດ: -${num(o.discount)}`);
+  lines.push(`ລວມ: ${paid}${pay.free ? ` (ຟຣີ, ມູນຄ່າ ${num(net)})` : ""}${o.cashier ? ` · ${o.cashier}` : ""}`);
+  return { title: `🔔 ຂາຍໃໝ່ ${paid} · ${pay.icon} ${pay.lao}`, body: lines.join("\n") };
+};
 const cartKey = (item) => `${item.id}:${(item.addons || []).map(a => a.id).sort().join(",")}:${item.sweetness || ""}`;
 // Lao label for a sweetness level id (empty string if none/normal-unset)
 const sweetLabel = (id) => { const s = SWEETNESS_LEVELS.find(x => x.id === id); return s ? `${s.emoji} ${s.lao}` : ""; };
@@ -4738,8 +4757,10 @@ export default function App() {
     // when push is off on this device, otherwise the phone buzzes twice per sale.
     // The on-screen toast and the chime always run — they don't duplicate a push.
     try {
-      if (!stor.get("pushOn", false) && "Notification" in window && Notification.permission === "granted")
-        new Notification("🔔 ຂາຍໃໝ່ / New sale", { body: text, tag: r.id });
+      if (!stor.get("pushOn", false) && "Notification" in window && Notification.permission === "granted") {
+        const n = saleNotice(r);
+        new Notification(n.title, { body: n.body, tag: r.id });
+      }
     } catch {}
   };
   const [layoutMode,setLayoutMode]=useState(()=>stor.get("layoutMode","auto"));
@@ -5128,8 +5149,7 @@ export default function App() {
     if(seenSaleIds.current)seenSaleIds.current.add(o.id);
     const u=[...sales,o];setSales(u);stor.set("sales",u);pushOrder(o);
     // Push to OTHER devices (even if their app is closed). Fire-and-forget.
-    const net=o.items.reduce((a,it)=>a+itemPrice(it)*it.qty,0)-(o.discount||0);
-    sendSalePush({ title:"🔔 ຂາຍໃໝ່ / New sale", body:`${formatKip(net)}${o.cashier?` · ${o.cashier}`:""}`, fromDeviceId:getDeviceId() });
+    sendSalePush({ ...saleNotice(o), fromDeviceId:getDeviceId() });
   };
   const updateSale=(o)=>{ const u=sales.map(s=>s.id===o.id?o:s);setSales(u);stor.set("sales",u);pushOrder(o); };
   const openShift=({cash,notes})=>{ const s={id:genId(),openedAt:new Date().toISOString(),openingCash:cash,cashier:ROLES[role].label,notes};const u=[...shifts,s];setShifts(u);stor.set("shifts",u);pushShift(s);setShiftModal(null); };
