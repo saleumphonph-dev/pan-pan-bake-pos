@@ -2014,7 +2014,19 @@ function UpdatePrompt({ onReload }) {
 }
 
 // ── Dashboard ─────────────────────────────────────────────────
-function DashboardView({ sales, masked, onToggleNumbers }) {
+// The menu entry a sold line belongs to today, so a renamed product stays one product
+// in the ranking. The name (not the id) is the key: counter, Panda and eGet entries
+// of the same product have different ids and must still add up together.
+// Exception: the starter-menu slots were later reused for other products (id 1 was
+// Croissant, now Shio Pan), so a line still carrying its starter name keeps it.
+const STARTER_NAMES = new Map(INITIAL_MENU.map(m => [String(m.id), m.name]));
+const soldAs = (it, menuById) => {
+  const id = String(it.id);
+  const now = menuById.get(id);
+  return now && now.name && STARTER_NAMES.get(id) !== it.name ? now : it;
+};
+
+function DashboardView({ sales, menu, masked, onToggleNumbers }) {
   const K = (v) => maskKip(masked, v);
   const [range, setRange] = useState("today");
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
@@ -2079,11 +2091,14 @@ function DashboardView({ sales, masked, onToggleNumbers }) {
   }).length;
 
   // Top items
+  const menuById = new Map((menu || []).map(m => [String(m.id), m]));
   const itemCounts = {};
   filtered.forEach(o => o.items.forEach(it => {
-    if (!itemCounts[it.name]) itemCounts[it.name] = { name:it.name, nameLao:it.nameLao, emoji:it.emoji, qty:0, rev:0 };
-    itemCounts[it.name].qty += it.qty;
-    itemCounts[it.name].rev += itemPrice(it) * it.qty;
+    const p = soldAs(it, menuById);
+    const name = String(p.name || "").trim();
+    if (!itemCounts[name]) itemCounts[name] = { name, nameLao:p.nameLao, emoji:p.emoji || "", qty:0, rev:0 };
+    itemCounts[name].qty += it.qty;
+    itemCounts[name].rev += itemPrice(it) * it.qty;
   }));
   const topItems = Object.values(itemCounts).sort((a,b) => b.qty - a.qty).slice(0, 8);
 
@@ -5234,7 +5249,7 @@ export default function App() {
       )}
       {view==="pos"&&<POSView menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
       {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
-      {view==="dashboard"&&<DashboardView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+      {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} />}
       {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
@@ -5265,7 +5280,7 @@ export default function App() {
         <OfflineBanner />
         {view==="pos"&&<POSView menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
         {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
-        {view==="dashboard"&&<DashboardView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+        {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} />}
         {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
