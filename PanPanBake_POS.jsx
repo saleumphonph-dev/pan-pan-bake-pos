@@ -656,13 +656,14 @@ function printReceipt(order, shopInfo) {
   const F = { base:16, shop:24, lao:12, meta:16, item:16, row:17, grand:25, foc:22, foot:11, padY:10, side:12, logo:130 };
 
   const net = order.total - (order.discount || 0);
+  const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c]));
   const itemsHtml = order.items.map(it => {
     const addonText = (it.addons || []).map(a => `+ ${a.nameLao} (${formatKip(a.price)})`).join("<br>");
     const sweetText = it.sweetness ? sweetLabel(it.sweetness).replace(/^[^\s]+\s/, "") : ""; // drop leading emoji
     const unit = itemPrice(it);
     // English name on top (larger); Lao name + unit×qty inline underneath (smaller).
     return `<tr>
-      <td style="padding:4px 0"><span class="iname">${it.name}</span><br><small>${it.nameLao}</small> <span class="unit">${formatKip(unit)} × ${it.qty}</span>${sweetText ? `<br><small>${sweetText}</small>` : ""}${addonText ? `<br><small>${addonText}</small>` : ""}</td>
+      <td style="padding:4px 0"><span class="iname">${esc(it.name)}</span><br><small>${esc(it.nameLao || "")}</small> <span class="unit">${formatKip(unit)} × ${it.qty}</span>${sweetText ? `<br><small>${sweetText}</small>` : ""}${addonText ? `<br><small>${addonText}</small>` : ""}</td>
       <td style="text-align:right;padding:4px 0;vertical-align:top;white-space:nowrap">${formatKip(unit * it.qty)}</td>
     </tr>`;
   }).join("");
@@ -674,7 +675,6 @@ function printReceipt(order, shopInfo) {
 
   const payLabel = payInfo(order.payment).full + (order.bank ? ` · ${order.bank}` : "");
   const isFOC = !!payInfo(order.payment).free;
-  const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c]));
   // Remark / customer details — printed as a prominent boxed block (so the rider
   // can read the customer name, phone and address at a glance). Preserves line breaks.
   const remarkHtml = order.note
@@ -840,6 +840,57 @@ ${order.payment === "cash" && order.received ? `
   } else {
     setTimeout(fire, 200);
   }
+}
+
+// ============================================================
+// CUSTOM ORDER MODAL
+// ============================================================
+// One-off orders (160 éclairs, a cake to a customer's design) used to become menu
+// items that stayed on the cashier's screen forever. This puts the line straight in
+// the cart instead. It is stored in the sale like any other item; `custom` marks it.
+function CustomItemModal({ item, onSave, onRemove, onCancel }) {
+  const [name, setName] = useState(item?.name || "");
+  const [detail, setDetail] = useState(item?.nameLao || "");
+  const [price, setPrice] = useState(item ? String(item.price) : "");
+  const [qty, setQty] = useState(item ? String(item.qty) : "1");
+  const p = Math.round(Number(price)), n = Math.round(Number(qty));
+  const ok = name.trim() !== "" && p > 0 && n > 0;
+  const field = { width:"100%",padding:"11px 12px",borderRadius:8,border:"1px solid #d1d5db",fontSize:16,boxSizing:"border-box",fontFamily:"inherit" };
+  const label = { display:"block",fontSize:13,fontWeight:600,color:"#374151",marginBottom:12 };
+  const submit = (e) => {
+    e.preventDefault();
+    if (ok) onSave({ id: item?.id || `custom-${genId()}`, custom: true, cat: "custom", emoji: "🎁", name: name.trim(), nameLao: detail.trim(), price: p, qty: n, addons: [] });
+  };
+  return (
+    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100 }}>
+      <form onSubmit={submit} style={{ background:"#fff",borderRadius:16,maxWidth:420,width:"92%",maxHeight:"90vh",overflowY:"auto",padding:20,boxSizing:"border-box" }}>
+        <div style={{ fontSize:18,fontWeight:700,marginBottom:14 }}>🎁 ສັ່ງພິເສດ</div>
+        <label style={label}>ຊື່ສິນຄ້າ
+          <input autoFocus value={name} onChange={e=>setName(e.target.value)} maxLength={60} placeholder="ເອແຄຄຣີມ" style={{ ...field,marginTop:4 }} />
+        </label>
+        <label style={label}>ລາຍລະອຽດ (ບໍ່ບັງຄັບ)
+          <input value={detail} onChange={e=>setDetail(e.target.value)} maxLength={120} placeholder="ວັນຮັບ, ລົດຊາດ, ຂໍ້ຄວາມໜ້າເຄັກ" style={{ ...field,marginTop:4 }} />
+        </label>
+        <div style={{ display:"grid",gridTemplateColumns:"2fr 1fr",gap:10 }}>
+          <label style={label}>ລາຄາຕໍ່ໜ່ວຍ (₭)
+            <input type="number" inputMode="numeric" min="1" value={price} onChange={e=>setPrice(e.target.value)} placeholder="11000" style={{ ...field,marginTop:4 }} />
+          </label>
+          <label style={label}>ຈຳນວນ
+            <input type="number" inputMode="numeric" min="1" value={qty} onChange={e=>setQty(e.target.value)} style={{ ...field,marginTop:4 }} />
+          </label>
+        </div>
+        <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",padding:"12px 0",borderTop:"1px solid #e5e7eb" }}>
+          <span style={{ fontSize:14,color:"#6b7280" }}>ລວມ</span>
+          <span style={{ fontSize:22,fontWeight:700 }}>{formatKip(p > 0 && n > 0 ? p * n : 0)}</span>
+        </div>
+        <button type="submit" disabled={!ok} style={{ width:"100%",padding:13,border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:ok?"pointer":"default",background:ok?"#f4d03f":"#e5e7eb",color:ok?"#1a1a2e":"#6b7280" }}>{item ? "ບັນທຶກ" : "ເພີ່ມໃສ່ລາຍການ"}</button>
+        <div style={{ display:"flex",gap:8,marginTop:8 }}>
+          {item && <button type="button" onClick={onRemove} style={{ flex:1,padding:11,background:"#fff",color:"#dc2626",border:"1px solid #fecaca",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" }}>ລຶບອອກ</button>}
+          <button type="button" onClick={onCancel} style={{ flex:1,padding:11,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" }}>ຍົກເລີກ</button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 // ============================================================
@@ -1227,6 +1278,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const [showQR, setShowQR] = useState(false);
   const [focReason, setFocReason] = useState("");
   const [addonItem, setAddonItem] = useState(null);
+  const [customItem, setCustomItem] = useState(null); // "new", or the cart line being edited
   const [parkedId, setParkedId] = useState(draft.parkedId || null); // resumed parked order id
   const [parkedName, setParkedName] = useState(draft.parkedName || "");
   const [showParkModal, setShowParkModal] = useState(false);
@@ -1300,6 +1352,13 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       return [...prev, { ...newItem, qty: 1 }];
     });
   };
+
+  const saveCustom = (it) => {
+    setCart(prev => prev.some(c => c.id === it.id) ? prev.map(c => c.id === it.id ? it : c) : [...prev, it]);
+    setCustomItem(null);
+  };
+  // Tapping a custom line reopens it: −/＋ alone would mean 160 taps to undo a typo.
+  const editProps = (item) => item.custom ? { onClick: () => setCustomItem(item), role: "button", title: "ແກ້ໄຂ / edit" } : {};
 
   const updateQty = (key, d) => setCart(prev => prev.map(c => cartKey(c)===key ? {...c, qty: Math.max(0, c.qty+d)} : c).filter(c => c.qty > 0));
 
@@ -1530,6 +1589,10 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
               color:cat===c.id?"#1a1a2e":"#e5e7eb",fontWeight:cat===c.id?700:500,fontSize:13,whiteSpace:"nowrap"
             }}>{c.label}{ADDON_CATEGORIES.includes(c.id) && " ✨"}</button>
           ))}
+          <button onClick={()=>setCustomItem("new")} style={{
+            padding:"8px 14px",borderRadius:20,border:"1px dashed #f4d03f",cursor:"pointer",background:"transparent",
+            color:"#f4d03f",fontWeight:700,fontSize:13,whiteSpace:"nowrap"
+          }}>＋ ສັ່ງພິເສດ</button>
           {isMobile && sizeControls}
         </div>
         {groups.length > 1 && (
@@ -1587,8 +1650,9 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
                 <div key={key} style={{ padding:"8px 0",borderBottom:"1px solid #f3f4f6" }}>
                   <div style={{ display:"flex",alignItems:"center",gap:8 }}>
                     <span style={{ fontSize:20 }}>{item.emoji}</span>
-                    <div style={{ flex:1,minWidth:0 }}>
-                      <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}</div>
+                    <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
+                      <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}{item.custom && " ✏️"}</div>
+                      {item.custom && item.nameLao && <div style={{ fontSize:11,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
                       <div style={{ fontSize:11,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
                     </div>
                     <div style={{ display:"flex",alignItems:"center",gap:5 }}>
@@ -1670,8 +1734,9 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
                     <div key={key} style={{ padding:"8px 0",borderBottom:"1px solid #f3f4f6" }}>
                       <div style={{ display:"flex",alignItems:"center",gap:8 }}>
                         <span style={{ fontSize:20 }}>{item.emoji}</span>
-                        <div style={{ flex:1,minWidth:0 }}>
-                          <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}</div>
+                        <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
+                          <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}{item.custom && " ✏️"}</div>
+                          {item.custom && item.nameLao && <div style={{ fontSize:11,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
                           <div style={{ fontSize:11,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
                         </div>
                         <div style={{ display:"flex",alignItems:"center",gap:5 }}>
@@ -1771,6 +1836,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         </div>
       )}
 
+      {customItem && <CustomItemModal item={customItem==="new" ? null : customItem} onSave={saveCustom} onCancel={()=>setCustomItem(null)}
+        onRemove={()=>{ setCart(prev=>prev.filter(c=>c.id!==customItem.id)); setCustomItem(null); }} />}
       {addonItem && <AddonModal item={addonItem} addons={addons} onConfirm={(a, sw) => { addToCart(addonItem, a, sw); setAddonItem(null); }} onCancel={()=>setAddonItem(null)} />}
       {showParkModal && <ParkModal onConfirm={parkOrder} onCancel={()=>setShowParkModal(false)} />}
       {showQR && <QRModal amount={total} qrImage={qrImage} shopInfo={shopInfo} onConfirm={()=>finalize("qr")} onCancel={()=>setShowQR(false)} />}
@@ -3215,7 +3282,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
     const matchesSearch=q===""
       ||s.id.toLowerCase().includes(q)
       ||(s.note||"").toLowerCase().includes(q)
-      ||s.items.some(i=>i.name.toLowerCase().includes(q)||(i.nameLao||"").includes(search.trim()));
+      ||s.items.some(i=>i.name.toLowerCase().includes(q)||(i.nameLao||"").includes(search.trim())||(i.custom&&"ສັ່ງພິເສດ custom".includes(q)));
     if(!matchesSearch)return false;
     if(!passStatus(s))return false;
     if(excludeVoid&&s.voided)return false;       // optionally leave voids out of the list/report
