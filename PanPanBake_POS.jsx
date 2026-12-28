@@ -36,6 +36,49 @@ const ADDON_CATEGORIES = ["coffee", "matcha", "smoothie", "drinks", "drink_foodp
 // Categories that support sweetness level selection (all drinks, no charge)
 const DRINK_CATEGORIES = ["coffee", "matcha", "smoothie", "drinks", "drink_foodpanda", "drink_eget"];
 
+// ── Menu groups ──
+// The bakery tab outgrew one flat grid, so the POS shows a second row of chips.
+// Items keep their category (reports, production and exports rely on it); the group
+// is worked out from the name so new items sort themselves. item.group overrides it
+// when the guess is wrong.
+const GROUPED_CATEGORIES = ["bakery", "food_panda", "eget", "sales"];
+const MENU_GROUPS = [   // in the order the cashier sees them
+  { id: "shio",      label: "🧂 ຊິໂອະປັງ" },
+  { id: "croissant", label: "🥐 ຄົວຊ໋ອງ" },
+  { id: "tart",      label: "🥧 ທາດ/ພາຍ" },
+  { id: "choux",     label: "🍩 ເອແຄ" },
+  { id: "cookie",    label: "🍪 ຄຸກກີ້" },
+  { id: "bread",     label: "🍞 ປັງ" },
+  { id: "sourdough", label: "🫓 ຊາວໂດ" },
+  { id: "cake",      label: "🍰 ເຄັກ" },
+  { id: "other",     label: "🍡 ອື່ນໆ" },
+  { id: "special",   label: "🎁 ພິເສດ" },
+];
+// First match wins, so specific names come before broad ones like "cake" and "ປັງ".
+// The Lao patterns include the spelling variants already in the menu.
+const GROUP_RULES = [
+  ["shio",      /shio|siopan|ຊິໂອະ|ປັງເກືອ/i],
+  ["special",   /gift|ຂອງຂວັນ|ມັດຈຳ|\d\s*(ກ້ອນ|ກ່ອງ)\)|\d\s*p\b/i],
+  ["sourdough", /sourdough|ຊາວໂດ/i],
+  ["other",     /tteok|ຕ໋ອກ|dou?g?h?nut|ໂດນັດ/i],
+  ["croissant", /croissant|ຄົວຊ|pain sui|ປັງສະວິດ|butterfly/i],
+  ["choux",     /eclair|cream puff|choux|ເອແຄ|ເອເເຄ|ຄີມພັບ|ຄຮີມພັບ|ຄຣີມພັບ|ໂອຊະກາ|ຊູຄີມ/i],
+  ["cookie",    /cookie|brownie|ຄຸກກີ້|ບ[ລຣ]?່?າວນ|madelei|ມາເດ|ລິ້ນແມວ|shortbread|^double$|ກົ້ນຫອຍ/i],
+  ["bread",     /sweet potato|ມັນມ່ວງ/i],
+  ["cake",      /cake|mousse|tiramisu|ທິຣາມິ|chiffon|velvet|muffin|ມັບຟິນ|ເຄັກ|ເຄັດ|ມູສ|ຫນ້ານີ້ມ|banana|ກ້ວຍ|ຂະຫນົມເຜືອກ/i],
+  ["tart",      /tart|pie\b|ທາດ|ພາຍ|custard|ຄາດຕາດ|brulee/i],
+  ["bread",     /bread|bun|toast|shokupan|roll|ປັງ|ເຂົ້າຈີ່|ກະທຽມ/i],
+];
+const SPECIAL_ORDER_PRICE = 200000; // a single button this dear is a set or a one-off order
+// Tabs whose prices differ from the counter price.
+const PRICED_ELSEWHERE = ["sales", "office_price", "food_panda", "drink_foodpanda", "eget", "drink_eget"];
+const menuGroup = (m) => {
+  if (m.group && MENU_GROUPS.some(g => g.id === m.group)) return m.group;
+  const text = `${m.name || ""} ${m.nameLao || ""}`.trim();
+  const id = GROUP_RULES.find(([, re]) => re.test(text))?.[0] || "other";
+  return id !== "shio" && Number(m.price) >= SPECIAL_ORDER_PRICE ? "special" : id;
+};
+
 // Sweetness levels — free, no additional charge
 const SWEETNESS_LEVELS = [
   { id: "none",   lao: "ບໍ່ຫວານ",     en: "No Sugar",     emoji: "🚫" },
@@ -1172,6 +1215,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const draft = stor.get("orderDraft", {});
   const [cat, setCat] = useState(categories[0]?.id || "bakery");
   const [cart, setCart] = useState(draft.cart || []);
+  const [group, setGroup] = useState("all"); // second-row chip inside a grouped category
   const [search, setSearch] = useState("");
   const [payment, setPayment] = useState("cash");
   const [bank, setBank] = useState(BANKS[0]);   // which account a transfer landed in
@@ -1216,12 +1260,24 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     stor.set("orderDraft", { cart, discount, note, parkedId, parkedName });
   }, [cart, discount, note, parkedId, parkedName]);
 
-  const matchSearch = (m) => search==="" || m.name.toLowerCase().includes(search.toLowerCase()) || m.nameLao.includes(search);
-  const filtered = menu
-    .filter(m => (cat==="__popular__" ? m.popular : m.cat===cat) && matchSearch(m))
+  const pickCat = (id) => { setCat(id); setGroup("all"); setSearch(""); };
+  const sellable = menu.filter(m => !m.hidden);   // paused items stay in admin and history only
+  const q = search.trim().toLowerCase();
+  const matchSearch = (m) => q==="" || (m.name||"").toLowerCase().includes(q) || (m.nameLao||"").toLowerCase().includes(q);
+  // A search from any counter tab looks through every counter tab, so the cashier does
+  // not need to know where an item lives. App and promo tabs hold the same items at
+  // other prices, so a search there stays inside the tab.
+  const isCounter = (id) => !PRICED_ELSEWHERE.includes(id);
+  const searchAll = q!=="" && isCounter(cat);
+  const inTab = sellable.filter(m => searchAll ? isCounter(m.cat) : cat==="__popular__" ? m.popular : m.cat===cat);
+  const groups = !q && GROUPED_CATEGORIES.includes(cat)
+    ? MENU_GROUPS.map(g => ({ ...g, n: inTab.filter(m => menuGroup(m)===g.id).length })).filter(g => g.n > 0) : [];
+  const activeGroup = groups.some(g => g.id===group) ? group : "all";
+  const filtered = inTab
+    .filter(m => matchSearch(m) && (activeGroup==="all" || menuGroup(m)===activeGroup))
     // best-sellers (🔥 ຂາຍດີ) float to the top within any view
     .sort((a,b) => (b.popular?1:0) - (a.popular?1:0));
-  const popularCount = menu.filter(m => m.popular).length;
+  const popularCount = sellable.filter(m => m.popular).length;
 
   const onMenuClick = (item) => {
     // All drinks → show modal (sweetness level, plus add-ons for coffee/matcha)
@@ -1389,6 +1445,36 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     </div>
   );
 
+  // Beside the search box on a tablet, where the category chips need the width below.
+  const sizeControls = (
+    <>
+          {/* Menu text size: A−/A＋ (independent of the card/photo size below) */}
+          <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
+            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ໂຕໜັງສື</span>
+            <button onClick={()=>setTxt(txtIdx-1)} disabled={txtIdx<=0} title="ໂຕໜັງສືນ້ອຍລົງ / smaller text" style={{
+              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx<=0?"default":"pointer",
+              background:txtIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:12,fontWeight:700,lineHeight:1,padding:0
+            }}>A−</button>
+            <button onClick={()=>setTxt(txtIdx+1)} disabled={txtIdx>=TEXT_SCALES.length-1} title="ໂຕໜັງສືໃຫຍ່ຂຶ້ນ / bigger text" style={{
+              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
+              background:txtIdx>=TEXT_SCALES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:15,fontWeight:700,lineHeight:1,padding:0
+            }}>A＋</button>
+          </div>
+          {/* Menu photo size: −/+ (zoom out = more per row, zoom in = bigger photos) */}
+          <div style={{ display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
+            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ຂະໜາດ</span>
+            <button onClick={()=>setIdx(sizeIdx-1)} disabled={sizeIdx<=0} title="ນ້ອຍລົງ / smaller" style={{
+              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx<=0?"default":"pointer",
+              background:sizeIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
+            }}>−</button>
+            <button onClick={()=>setIdx(sizeIdx+1)} disabled={sizeIdx>=MENU_SIZES.length-1} title="ໃຫຍ່ຂຶ້ນ / larger" style={{
+              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
+              background:sizeIdx>=MENU_SIZES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
+            }}>＋</button>
+          </div>
+    </>
+  );
+
   return (
     <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",background:"#f0ece4",overflow:"hidden" }}>
       <div style={{ flex:1,minWidth:0,display:"flex",flexDirection:"column",overflowY:"auto" }}>
@@ -1421,6 +1507,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
               </span>
             )}
           </button>
+          {!isMobile && sizeControls}
         </div>
         {parkedName && (
           <div style={{ padding:"8px 14px",background:"#fed7aa",fontSize:13,color:"#9a3412",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center" }}>
@@ -1430,45 +1517,34 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         )}
         <div style={{ display:"flex",background:"#1a1a2e",padding:"0 8px 8px",gap:6,overflowX:"auto",flexShrink:0,flexWrap:"wrap",alignItems:"center" }}>
           {popularCount > 0 && (
-            <button onClick={()=>setCat("__popular__")} style={{
+            <button onClick={()=>pickCat("__popular__")} style={{
               padding:"8px 14px",borderRadius:20,border:"none",cursor:"pointer",
               background:cat==="__popular__"?"#f4d03f":"rgba(244,208,63,0.18)",
               color:cat==="__popular__"?"#1a1a2e":"#f4d03f",fontWeight:700,fontSize:13,whiteSpace:"nowrap"
             }}>🔥 ຂາຍດີ</button>
           )}
           {categories.map(c => (
-            <button key={c.id} onClick={()=>setCat(c.id)} style={{
+            <button key={c.id} onClick={()=>pickCat(c.id)} style={{
               padding:"8px 14px",borderRadius:20,border:"none",cursor:"pointer",
               background:cat===c.id?"#f4d03f":"rgba(255,255,255,0.12)",
               color:cat===c.id?"#1a1a2e":"#e5e7eb",fontWeight:cat===c.id?700:500,fontSize:13,whiteSpace:"nowrap"
             }}>{c.label}{ADDON_CATEGORIES.includes(c.id) && " ✨"}</button>
           ))}
-          {/* Menu text size: A−/A＋ (independent of the card/photo size below) */}
-          <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
-            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ໂຕໜັງສື</span>
-            <button onClick={()=>setTxt(txtIdx-1)} disabled={txtIdx<=0} title="ໂຕໜັງສືນ້ອຍລົງ / smaller text" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx<=0?"default":"pointer",
-              background:txtIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:12,fontWeight:700,lineHeight:1,padding:0
-            }}>A−</button>
-            <button onClick={()=>setTxt(txtIdx+1)} disabled={txtIdx>=TEXT_SCALES.length-1} title="ໂຕໜັງສືໃຫຍ່ຂຶ້ນ / bigger text" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
-              background:txtIdx>=TEXT_SCALES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:15,fontWeight:700,lineHeight:1,padding:0
-            }}>A＋</button>
-          </div>
-          {/* Menu photo size: −/+ (zoom out = more per row, zoom in = bigger photos) */}
-          <div style={{ display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
-            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ຂະໜາດ</span>
-            <button onClick={()=>setIdx(sizeIdx-1)} disabled={sizeIdx<=0} title="ນ້ອຍລົງ / smaller" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx<=0?"default":"pointer",
-              background:sizeIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
-            }}>−</button>
-            <button onClick={()=>setIdx(sizeIdx+1)} disabled={sizeIdx>=MENU_SIZES.length-1} title="ໃຫຍ່ຂຶ້ນ / larger" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
-              background:sizeIdx>=MENU_SIZES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
-            }}>＋</button>
-          </div>
+          {isMobile && sizeControls}
         </div>
-        <div className="grid-responsive products" style={{ gap:10,padding:14,flex:1,display:"grid",gridTemplateColumns:`repeat(auto-fill,minmax(${cardMin}px,1fr))` }}>
+        {groups.length > 1 && (
+          <div style={{ display:"flex",flexWrap:isMobile?"nowrap":"wrap",overflowX:"auto",gap:6,padding:"8px 10px",background:"#fff",borderBottom:"1px solid #e5e7eb",flexShrink:0,position:"sticky",top:0,zIndex:2 }}>
+            {[{ id:"all",label:"ທັງໝົດ" }, ...groups].map(g => (
+              <button key={g.id} onClick={()=>setGroup(g.id)} style={{
+                padding:"8px 11px",minHeight:44,flexShrink:0,borderRadius:10,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",
+                border:activeGroup===g.id?"1px solid #1a1a2e":"1px solid #e5e7eb",
+                background:activeGroup===g.id?"#1a1a2e":"#f9fafb",
+                color:activeGroup===g.id?"#f4d03f":"#1a1a2e",fontWeight:activeGroup===g.id?700:600
+              }}>{g.label}</button>
+            ))}
+          </div>
+        )}
+        <div className="grid-responsive products" style={{ gap:10,padding:14,flex:1,display:"grid",alignContent:"start",gridTemplateColumns:`repeat(auto-fill,minmax(${cardMin}px,1fr))` }}>
           {filtered.map(item => {
             const hasAddons = ADDON_CATEGORIES.includes(item.cat) && addons.length > 0;
             return (
@@ -3403,7 +3479,9 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
     setFees(clean); onSaveFeeCfg(clean); alert("ບັນທຶກຄ່າຄອມສຳເລັດ ✓");
   };
 
-  const filtered=filterCat==="all"?menu:menu.filter(m=>m.cat===filterCat);
+  const filtered=filterCat==="all"?menu:filterCat==="__hidden__"?menu.filter(m=>m.hidden):menu.filter(m=>m.cat===filterCat);
+  const hiddenCount=menu.filter(m=>m.hidden).length;
+  const toggleHidden=(id)=>saveMenu(menu.map(m=>m.id===id?{...m,hidden:!m.hidden}:m));
   const inpStyle={width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box"};
 
   return (
@@ -3461,6 +3539,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
             {categories.map(c=>(
               <button key={c.id} onClick={()=>setFilterCat(c.id)} style={{ padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",background:filterCat===c.id?"#1a1a2e":"#fff",color:filterCat===c.id?"#f4d03f":"#374151",fontSize:13 }}>{c.label} ({menu.filter(m=>m.cat===c.id).length})</button>
             ))}
+            {hiddenCount>0&&<button onClick={()=>setFilterCat("__hidden__")} style={{ padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",background:filterCat==="__hidden__"?"#1a1a2e":"#fff",color:filterCat==="__hidden__"?"#f4d03f":"#374151",fontSize:13 }}>⏸️ ພັກຂາຍ ({hiddenCount})</button>}
           </div>
           <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",overflow:"hidden" }}>
             {filtered.map((item,idx)=>(
@@ -3473,10 +3552,17 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                     <select value={editItem.cat} onChange={e=>setEditItem({...editItem,cat:e.target.value})} style={{ padding:"6px 8px",borderRadius:6,border:"1px solid #bfdbfe",fontSize:13 }}>
                       {categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
                     </select>
+                    {GROUPED_CATEGORIES.includes(editItem.cat)&&<select value={editItem.group||""} onChange={e=>setEditItem({...editItem,group:e.target.value})} style={{ padding:"6px 8px",borderRadius:6,border:"1px solid #bfdbfe",fontSize:13 }}>
+                      <option value="">ກຸ່ມ: ອັດຕະໂນມັດ ({MENU_GROUPS.find(g=>g.id===menuGroup({...editItem,group:""}))?.label})</option>
+                      {MENU_GROUPS.map(g=><option key={g.id} value={g.id}>{g.label}</option>)}
+                    </select>}
                     <input ref={editFileRef} type="file" accept="image/*" onChange={e=>handleImg(e,"edit")} style={{ display:"none" }} />
                     <button onClick={()=>editFileRef.current?.click()} style={{ padding:"6px 8px",background:"#fff",border:"1px solid #bfdbfe",borderRadius:6,cursor:"pointer",fontSize:12 }}>📷 {editItem.image?"ປ່ຽນ":"ເພີ່ມ"}</button>
                     <label style={{ display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer" }}>
                       <input type="checkbox" checked={editItem.popular} onChange={e=>setEditItem({...editItem,popular:e.target.checked})} />🔥
+                    </label>
+                    <label style={{ display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer" }}>
+                      <input type="checkbox" checked={!!editItem.hidden} onChange={e=>setEditItem({...editItem,hidden:e.target.checked})} />ພັກຂາຍ
                     </label>
                   </div>
                   {editItem.image&&<div style={{ marginTop:8,display:"flex",alignItems:"center",gap:8 }}><img src={editItem.image} alt="" style={{ width:56,height:56,borderRadius:8,objectFit:"cover" }} /><button onClick={()=>setEditItem({...editItem,image:""})} style={{ padding:"4px 8px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ລຶບຮູບ</button></div>}
@@ -3486,7 +3572,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                   </div>
                 </div>
               ):(
-                <div key={item.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid #f3f4f6":"none" }}>
+                <div key={item.id} style={{ opacity:item.hidden?0.55:1,display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid #f3f4f6":"none" }}>
                   {item.image?<img src={item.image} alt={item.name} style={{ width:38,height:38,borderRadius:7,objectFit:"cover" }} />:<span style={{ fontSize:20,width:38,textAlign:"center" }}>{item.emoji}</span>}
                   <div style={{ flex:1 }}>
                     <div style={{ fontSize:13,fontWeight:600 }}>{item.name}{item.popular&&<span style={{ marginLeft:5,fontSize:9,background:"#fef3c7",color:"#d97706",padding:"1px 5px",borderRadius:3 }}>🔥</span>}{ADDON_CATEGORIES.includes(item.cat)&&<span style={{ marginLeft:4,fontSize:9,background:"#ede9fe",color:"#7c3aed",padding:"1px 5px",borderRadius:3 }}>✨</span>}</div>
@@ -3494,6 +3580,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                   </div>
                   <span style={{ fontSize:11,color:"#6b7280",background:"#f3f4f6",padding:"2px 7px",borderRadius:4 }}>{categories.find(c=>c.id===item.cat)?.labelEn||item.cat}</span>
                   <span style={{ fontSize:13,fontWeight:700,color:"#7c3aed",minWidth:85,textAlign:"right" }}>{formatKip(item.price)}</span>
+                  <button onClick={()=>toggleHidden(item.id)} title={item.hidden?"ເປີດຂາຍຄືນ / sell again":"ພັກຂາຍ / pause"} style={{ padding:"5px 10px",background:item.hidden?"#dcfce7":"#f3f4f6",color:item.hidden?"#166534":"#374151",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap" }}>{item.hidden?"▶️ ເປີດຂາຍ":"⏸️ ພັກ"}</button>
                   <button onClick={()=>setEditItem({...item})} style={{ padding:"5px 10px",background:"#ede9fe",color:"#7c3aed",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
                   <button onClick={()=>delItem(item.id)} style={{ padding:"5px 10px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🗑</button>
                 </div>
