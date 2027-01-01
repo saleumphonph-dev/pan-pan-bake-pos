@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-5";
+const BUILD_VERSION = "2027.01.01-6";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -1260,24 +1260,22 @@ function QRModal({ amount, bank, onConfirm, onCancel }) {
 // ============================================================
 function VoidModal({ order, shopInfo, onVoid, onClose }) {
   const [reason, setReason] = useState("");
+  // The cancelled slip is only printed together with the cancellation itself.
+  const go = (print) => { const why = reason.trim(); if (!why) return alert("ກະລຸນາໃສ່ເຫດຜົນ"); onVoid(why, print); };
+  const b = (bg, fg) => ({ padding:13,background:bg,color:fg,border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14 });
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:400,width:"90%" }}>
-        <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>⚠️ ແກ້ໄຂໃບບິນ #{order.id.toUpperCase()}</div>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:16 }}>{fmtDT(order.date)} · {formatKip(order.total-(order.discount||0))}</div>
-        <div style={{ background:"#fff7ed",border:"1px solid #fed7aa",borderRadius:8,padding:12,marginBottom:16,fontSize:13 }}>
-          <div style={{ fontWeight:600,marginBottom:6,color:"#c2410c" }}>ທ່ານຕ້ອງການ:</div>
-          <div>1. <b>Void</b> — ຍົກເລີກໃບບິນ<br/>2. <b>ພິມຄືນ</b> — ໃບເດີມ<br/>3. <b>Void Receipt</b> — ໃບຢືນຢັນຍົກເລີກ</div>
-        </div>
+      <div role="dialog" style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:400,width:"90%",boxSizing:"border-box" }}>
+        <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>⚠️ ຍົກເລີກບິນ #{order.id.toUpperCase()}</div>
+        <div style={{ fontSize:13,color:"#6b7280",marginBottom:14 }}>{fmtDT(order.date)} · {formatKip(order.total-(order.discount||0))}</div>
         <input value={reason} onChange={(e)=>setReason(e.target.value)} placeholder="ເຫດຜົນ: ຈ່າຍຜິດ, ສັ່ງຜິດ..."
-          style={{ width:"100%",padding:"10px 12px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:13,boxSizing:"border-box",marginBottom:14 }} />
+          style={{ width:"100%",padding:"12px",borderRadius:8,border:"1px solid #d1d5db",fontSize:14,boxSizing:"border-box",marginBottom:12 }} />
         <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
-          <button onClick={()=>{if(!reason)return alert("ກະລຸນາໃສ່ເຫດຜົນ");onVoid(reason);}} style={{ padding:12,background:"#dc2626",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer" }}>🚫 ຍົກເລີກໃບບິນ</button>
-          <div style={{ display:"flex",gap:8 }}>
-            <button onClick={()=>setTimeout(()=>printReceipt(order,shopInfo),50)} style={{ flex:1,padding:10,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer",fontSize:13 }}>🖨️ ພິມຄືນ</button>
-            <button onClick={()=>setTimeout(()=>printReceipt({...order,voidReason:reason||"Voided"},shopInfo),50)} style={{ flex:1,padding:10,background:"#ea580c",color:"#fff",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer",fontSize:13 }}>📄 Void Receipt</button>
-          </div>
-          <button onClick={onClose} style={{ padding:10,background:"#f3f4f6",border:"none",borderRadius:10,cursor:"pointer",fontSize:13 }}>ປິດ</button>
+          <button onClick={()=>go(false)} style={b("#dc2626","#fff")}>🚫 ຍົກເລີກບິນ</button>
+          <button onClick={()=>go(true)} style={b("#fff7ed","#9a3412")}>🚫 ຍົກເລີກບິນ + 🖨️ ພິມໃບຍົກເລີກ</button>
+          <button onClick={onClose} style={b("#f3f4f6","#374151")}>← ບໍ່ຍົກເລີກ</button>
+          <div style={{ borderTop:"1px solid #e5e7eb",margin:"4px 0" }} />
+          <button onClick={()=>setTimeout(()=>printReceipt(order,shopInfo),50)} style={b("#1a1a2e","#f4d03f")}>🖨️ ພິມບິນເດີມຄືນ (ບໍ່ຍົກເລີກ)</button>
         </div>
       </div>
     </div>
@@ -1287,9 +1285,21 @@ function VoidModal({ order, shopInfo, onVoid, onClose }) {
 // ============================================================
 // SHIFT MODAL
 // ============================================================
-function ShiftModal({ type, currentShift, sales, expenses = [], onSubmit, onCancel }) {
+// Written into a closed shift's notes, so the next opening can be compared with it.
+const LEFT_MARK = "ເຫຼືອໃນລິ້ນຊັກ";
+const leftAtClose = (sh) => sh && String(sh.notes||"").includes(LEFT_MARK) ? Number(sh.closingCash)||0 : null;
+// Amounts that are almost surely a slip of the finger. Every real opening so far
+// was a round thousand between 0 and 560,000, so these do not nag in normal use.
+const oddCash = (n, type) => n > 0 && (n % 500 !== 0 || n < 10000 || n > (type==="open" ? 600000 : 5000000));
+
+function ShiftModal({ type, currentShift, lastClosed, sales, expenses = [], onSubmit, onCancel }) {
+  const closing = type === "close" && !!currentShift;
   const [cash, setCash] = useState("");
   const [notes, setNotes] = useState("");
+  const [step, setStep] = useState("count");   // closing: "count" first, then "review"
+  const [sure, setSure] = useState(null);      // the odd amount staff said is right
+  const [ask, setAsk] = useState(false);
+  const [left, setLeft] = useState("");
   const shiftSales = currentShift ? sales.filter(s => !s.voided && s.shiftId === currentShift.id) : [];
   const net = (o) => (o.total||0) - (o.discount||0);
   const byPay = (id) => shiftSales.filter(o => o.payment === id).reduce((a,o) => a + net(o), 0);
@@ -1303,70 +1313,120 @@ function ShiftModal({ type, currentShift, sales, expenses = [], onSubmit, onCanc
   const dropped = sumMoves(moves, "drop");
   const expected = (currentShift?.openingCash||0) + cashIn - spent - dropped;
   // Delivery is deliberately absent: the cashier is counting a drawer, and money
-  // a platform will wire over next week is only noise at that moment. It still
-  // reaches ບັນຊີ and the reports, which read the sales directly.
+  // a platform will wire over next week is only noise at that moment.
   const rows = PAYMENTS.filter(m => !m.toTill && !m.free && !m.fee)
     .map(m => ({ ...m, amt: byPay(m.id) })).filter(r => r.amt > 0);
   // Which bank each transfer landed in — the split the owner reconciles against.
   const banks = BANKS.map(b => ({
     b, amt: shiftSales.filter(o => o.bank === b).reduce((a,o) => a + net(o), 0),
   })).filter(x => x.amt > 0);
-  // Delivery bills are rung up at the full price the customer paid; the platform
-  // keeps its cut and pays the rest later, so show what is actually owed to the shop.
+
+  const n = Number(cash) || 0;
+  const filled = cash !== "" && n >= 0;
+  const diff = n - expected;
+  const prevLeft = closing ? null : leftAtClose(lastClosed);
+  const odd = oddCash(n, closing ? "close" : "open");
+  const differs = !closing && prevLeft != null && n !== prevLeft;
+  const zero = !closing && n === 0 && !differs;
+  const warn = filled && sure !== n && (odd || differs || zero);
+  const guess = odd && n < 1000 ? n * 1000 : null;
+
+  // The first count is kept on this device, so closing the window and coming back
+  // with the expected figure does not quietly replace it.
+  const saved = closing ? stor.get("firstCount", null) : null;
+  const first = saved && saved.id === currentShift.id && saved.expected === expected ? saved.cash : null;
+  const next = () => {
+    if (!filled) return;
+    if (warn) { setAsk(true); return; }
+    if (!closing) { onSubmit({ cash:n, notes }); return; }
+    if (first == null) stor.set("firstCount", { id:currentShift.id, cash:n, expected });
+    setLeft(n === 0 ? "0" : ""); setStep("review");
+  };
+  const keep = Number(left) || 0;
+  const leftOk = left !== "" && keep >= 0 && keep <= n;
+  const needWhy = Math.abs(diff) >= 1000;
+  const canClose = leftOk && (!needWhy || notes.trim());
+  const close = () => {
+    if (!canClose) return;
+    const take = n - keep;
+    const note = [notes.trim(), first != null && first !== n ? `ນັບຄັ້ງທຳອິດ ${formatKip(first)}` : "",
+      `ນັບໄດ້ ${formatKip(n)} · ເອົາອອກ ${formatKip(take)} · ${LEFT_MARK} ${formatKip(keep)}`].filter(Boolean).join(" | ");
+    stor.set("firstCount", null);
+    // Recorded as what stays in the drawer, with the take-out as its own row, so
+    // the difference stays counted − expected.
+    onSubmit({ cash:keep, take, expected:expected-take, notes:note });
+  };
+
+  const inp = { width:"100%",padding:"12px 14px",borderRadius:10,border:"1px solid #d1d5db",fontSize:20,fontWeight:700,boxSizing:"border-box" };
+  const line = (k, v, st) => <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,...st }}><span>{k}</span><span>{v}</span></div>;
+  const grey = { flex:1,padding:13,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" };
+  const main = (on, bg, fg) => ({ flex:2,padding:13,background:on?bg:"#e5e7eb",color:on?fg:"#9ca3af",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:on?"pointer":"not-allowed" });
 
   return (
-    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:420,width:"90%" }}>
-        <div style={{ fontSize:20,fontWeight:700,marginBottom:14 }}>{type==="open"?"🌅 ເປີດກະ":"🌙 ປິດກະ"}</div>
-        {type==="close" && currentShift && (
-          <div style={{ background:"#f9f6f0",padding:12,borderRadius:10,marginBottom:12,fontSize:13 }}>
-            <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ເງິນເລີ່ມ</span><span>{formatKip(currentShift.openingCash)}</span></div>
-            <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"#16a34a" }}><span>+ ສົດ</span><span>{formatKip(cashIn)}</span></div>
-            {rows.map(r => (
-              <div key={r.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:r.tint }}>
-                <span>{r.icon} {r.full}</span><span>{formatKip(r.amt)}</span>
+    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:step==="count"?"flex-start":"center",justifyContent:"center",zIndex:1000,padding:12 }}>
+      <div role="dialog" style={{ background:"#fff",borderRadius:16,padding:22,maxWidth:440,width:"100%",maxHeight:"94vh",overflowY:"auto",boxSizing:"border-box" }}>
+        <div style={{ fontSize:20,fontWeight:700,marginBottom:12 }}>
+          {closing?"🌙 ປິດກະ":"🌅 ເປີດກະ"}
+          {closing&&<span style={{ fontSize:13,fontWeight:600,color:"#6b7280",marginLeft:8 }}>{step==="count"?"1/2 ນັບເງິນ":"2/2 ກວດ ແລະ ປິດ"}</span>}
+        </div>
+
+        {step==="count" && (<>
+          <div style={{ fontSize:14,color:"#374151",marginBottom:6 }}>{closing?"ນັບເງິນສົດທັງໝົດໃນລິ້ນຊັກ ແລ້ວໃສ່ຈຳນວນ (₭)":"ນັບເງິນສົດເລີ່ມໃນລິ້ນຊັກ (₭)"}</div>
+          <input type="number" inputMode="numeric" value={cash} onChange={e=>{setCash(e.target.value);setAsk(false);}} onKeyDown={e=>{ if(e.key==="Enter") next(); }} autoFocus placeholder="0" style={inp} />
+          <div style={{ fontSize:15,fontWeight:700,color:filled?"#1a1a2e":"#9ca3af",margin:"6px 2px 12px" }}>= {filled?formatKip(n):"—"}</div>
+          {closing && <div style={{ fontSize:12,color:"#6b7280",marginBottom:14 }}>ຍອດທີ່ລະບົບຄາດໄວ້ ຈະສະແດງຫຼັງຈາກໃສ່ຈຳນວນທີ່ນັບ</div>}
+          {!closing && <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="ໝາຍເຫດ..." style={{ width:"100%",padding:10,borderRadius:10,border:"1px solid #e5e7eb",fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:14 }} />}
+          {ask && warn && (
+            <div role="alert" style={{ background:"#fff7ed",border:"1px solid #fdba74",borderRadius:10,padding:12,marginBottom:14 }}>
+              <div style={{ fontSize:14,fontWeight:700,color:"#9a3412",marginBottom:4 }}>⚠️ {formatKip(n)} ຖືກແລ້ວບໍ?</div>
+              <div style={{ fontSize:13,color:"#9a3412",marginBottom:10 }}>{differs?`ກະກ່ອນເຫຼືອເງິນໄວ້ ${formatKip(prevLeft)}`:zero?"ບໍ່ມີເງິນເລີ່ມໃນລິ້ນຊັກ":"ຈຳນວນນີ້ຜິດປົກກະຕິ ກະລຸນາກວດເລກສູນ"}</div>
+              <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
+                {guess && <button onClick={()=>{setCash(String(guess));setAsk(false);}} style={{ ...main(true,"#16a34a","#fff"),flex:"1 1 140px" }}>ແກ້ເປັນ {formatKip(guess)}</button>}
+                <button onClick={()=>{setSure(n);setAsk(false);}} style={{ ...grey,background:"#fff",border:"1px solid #fdba74",flex:"1 1 140px" }}>ຖືກແລ້ວ {formatKip(n)}</button>
               </div>
-            ))}
-            {banks.length > 0 && (
-              <div style={{ marginTop:2,marginBottom:4,paddingLeft:10,fontSize:12,color:"#6b7280" }}>
-                {banks.map(x => (
-                  <div key={x.b} style={{ display:"flex",justifyContent:"space-between" }}>
-                    <span>└ {x.b}</span><span>{formatKip(x.amt)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {CASH_MOVES.map(m => {
-              const amt = m.id==="spend" ? spent : dropped;
-              return amt > 0 ? (
-                <div key={m.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:m.tint }}>
-                  <span>− {m.icon} {m.lao}</span><span>{formatKip(amt)}</span>
-                </div>
-              ) : null;
-            })}
-            <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,borderTop:"1px solid #e5e7eb",paddingTop:6 }}><span>ຄາດວ່າ</span><span>{formatKip(expected)}</span></div>
-            <div style={{ fontSize:11,color:"#6b7280",marginTop:4 }}>ນັບສະເພາະເງິນສົດໃນລິ້ນຊັກ</div>
-          </div>
-        )}
-        <div style={{ marginBottom:12 }}>
-          <div style={{ fontSize:13,color:"#6b7280",marginBottom:4 }}>{type==="open"?"ເງິນສົດເລີ່ມ (₭)":"ເງິນສົດທີ່ນັບໄດ້ (₭)"}</div>
-          <input type="number" value={cash} onChange={e=>setCash(e.target.value)} autoFocus placeholder="0"
-            style={{ width:"100%",padding:"12px 14px",borderRadius:10,border:"1px solid #e5e7eb",fontSize:18,fontWeight:600,boxSizing:"border-box" }} />
-          {type==="close" && cash && (
-            <div style={{ fontSize:13,marginTop:6,color:Number(cash)>=expected?"#16a34a":"#dc2626",fontWeight:600 }}>
-              ສ່ວນຕ່າງ: {formatKip(Number(cash)-expected)}
             </div>
           )}
-        </div>
-        <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="ໝາຍເຫດ..."
-          style={{ width:"100%",padding:10,borderRadius:10,border:"1px solid #e5e7eb",fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:14 }} />
-        <div style={{ display:"flex",gap:8 }}>
-          <button onClick={onCancel} style={{ flex:1,padding:12,background:"#f3f4f6",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
-          <button onClick={()=>onSubmit({cash:Number(cash)||0,notes,expected,cashIn})} disabled={!cash}
-            style={{ flex:2,padding:12,background:type==="open"?"#16a34a":"#1a1a2e",color:type==="open"?"#fff":"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:cash?"pointer":"not-allowed",opacity:cash?1:0.5 }}>
-            {type==="open"?"✅ ເປີດ":"🔒 ປິດ"}
-          </button>
-        </div>
+          <div style={{ display:"flex",gap:8 }}>
+            <button onClick={onCancel} style={grey}>ຍົກເລີກ</button>
+            <button onClick={next} disabled={!filled||ask} style={closing?main(filled&&!ask,"#1a1a2e","#f4d03f"):main(filled&&!ask,"#16a34a","#fff")}>{closing?"ຕໍ່ໄປ →":"✅ ເປີດກະ"}</button>
+          </div>
+        </>)}
+
+        {step==="review" && (<>
+          <div style={{ background:diff===0?"#f0fdf4":diff<0?"#fef2f2":"#fffbeb",border:`1px solid ${diff===0?"#86efac":diff<0?"#fca5a5":"#fcd34d"}`,borderRadius:10,padding:12,marginBottom:10 }}>
+            {line("ນັບໄດ້", formatKip(n), { fontSize:14,fontWeight:700 })}
+            {line("ຄາດວ່າ", formatKip(expected), { fontSize:14 })}
+            <div style={{ fontSize:17,fontWeight:700,marginTop:4,color:diff===0?"#15803d":diff<0?"#b91c1c":"#b45309" }}>{diff===0?"✅ ກົງກັນ":diff<0?`ຂາດ ${formatKip(-diff)}`:`ເກີນ ${formatKip(diff)}`}</div>
+          </div>
+          <div style={{ background:"#f9f6f0",padding:12,borderRadius:10,marginBottom:12,fontSize:13 }}>
+            {line("ເງິນເລີ່ມ", formatKip(currentShift.openingCash))}
+            {line("+ 💵 ເງິນສົດ", formatKip(cashIn), { color:"#15803d" })}
+            {spent>0 && line("− 💸 ຈ່າຍອອກ", formatKip(spent), { color:"#dc2626" })}
+            {dropped>0 && line("− 🏦 ເກັບເງິນ", formatKip(dropped), { color:"#2563eb" })}
+            {rows.map(r => <div key={r.id}>{line(`${r.icon} ${r.full}`, formatKip(r.amt), { color:r.tint,borderTop:"1px solid #e5e7eb",paddingTop:5,marginTop:5 })}</div>)}
+            {banks.map(x => <div key={x.b}>{line(`└ ${x.b}`, formatKip(x.amt), { paddingLeft:10,fontSize:12,color:"#6b7280" })}</div>)}
+          </div>
+          {needWhy && (<>
+            <div style={{ fontSize:13,fontWeight:700,color:"#b91c1c",marginBottom:4 }}>{diff<0?"ຂາດຍ້ອນຫຍັງ?":"ເກີນຍ້ອນຫຍັງ?"} (ຕ້ອງໃສ່)</div>
+          </>)}
+          <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={needWhy?2:1} placeholder={needWhy?"ບໍ່ຮູ້ ກໍໃສ່ວ່າ ບໍ່ຮູ້":"ໝາຍເຫດ..."}
+            style={{ width:"100%",padding:10,borderRadius:10,border:`1px solid ${needWhy&&!notes.trim()?"#fca5a5":"#e5e7eb"}`,fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:10 }} />
+          {n>0 && (
+            <div style={{ border:"1px solid #e5e7eb",borderRadius:10,padding:12,marginBottom:14 }}>
+              <div style={{ fontSize:13,fontWeight:700,marginBottom:6 }}>ເຫຼືອເງິນໄວ້ໃນລິ້ນຊັກເທົ່າໃດ? (₭)</div>
+              <input aria-label="left" type="number" inputMode="numeric" value={left} onChange={e=>setLeft(e.target.value)} placeholder="150000" style={{ ...inp,fontSize:18,padding:"10px 12px" }} />
+              <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:8,fontSize:14,fontWeight:700 }}>
+                <span style={{ color:left!==""&&!leftOk?"#b91c1c":"#2563eb" }}>{left===""?"🏦 ເອົາອອກ —":leftOk?`🏦 ເອົາອອກ ${formatKip(n-keep)}`:"ຫຼາຍກວ່າເງິນທີ່ນັບໄດ້"}</span>
+                <button onClick={()=>setLeft(String(n))} style={{ padding:"8px 12px",background:"#f3f4f6",border:"none",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer" }}>ບໍ່ເອົາອອກ</button>
+              </div>
+              {leftOk&&oddCash(keep,"open")&&keep<n&&<div style={{ fontSize:13,color:"#9a3412",marginTop:6 }}>⚠️ ເຫຼືອ {formatKip(keep)} ຖືກແລ້ວບໍ? ກວດເລກສູນ</div>}
+            </div>
+          )}
+          <div style={{ display:"flex",gap:8 }}>
+            <button onClick={()=>setStep("count")} style={grey}>↺ ນັບຄືນ</button>
+            <button onClick={close} disabled={!canClose} style={main(canClose,"#1a1a2e","#f4d03f")}>🔒 ປິດກະ</button>
+          </div>
+        </>)}
       </div>
     </div>
   );
@@ -1397,7 +1457,7 @@ function ParkModal({ onConfirm, onCancel }) {
 // ============================================================
 // POS VIEW with parked orders & add-ons
 // ============================================================
-function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift, cashier, qrImage, shopInfo, parkedOrders, setParkedOrders, mode, feeCfg }) {
+function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift, cashier, qrImage, shopInfo, parkedOrders, setParkedOrders, mode, feeCfg, onOpenShift }) {
   const isMobile = mode === "phone";
   // In-progress order ("order log") is persisted to localStorage so it survives
   // switching to another tab/module and accidental page refreshes.
@@ -1771,7 +1831,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     <div style={{ display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:"#f0ece4",fontFamily:"'Noto Sans Lao',sans-serif",flexDirection:"column",gap:12 }}>
       <div style={{ fontSize:60 }}>🌅</div>
       <div style={{ fontSize:18,fontWeight:700 }}>ກະຍັງບໍ່ໄດ້ເປີດ</div>
-      <div style={{ fontSize:13,color:"#6b7280" }}>ໄປທີ່ "ກະ" ເພື່ອເປີດກ່ອນ</div>
+      <button onClick={onOpenShift} style={{ padding:"16px 40px",marginTop:6,background:"#16a34a",color:"#fff",border:"none",borderRadius:12,fontWeight:700,fontSize:18,cursor:"pointer",fontFamily:"inherit" }}>🌅 ເປີດກະ</button>
     </div>
   );
 
@@ -1997,14 +2057,14 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 // DASHBOARD
 // ============================================================
 // ── Recharts custom tooltip ──────────────────────────────────
-function KipTooltip({ active, payload, label }) {
+function KipTooltip({ active, payload, label, masked }) {
   if (!active || !payload?.length) return null;
   return (
     <div style={{ background:"#fff", border:"1px solid #e5e7eb", borderRadius:8, padding:"8px 12px", fontSize:12, boxShadow:"0 2px 8px rgba(0,0,0,0.1)" }}>
       <div style={{ fontWeight:700, marginBottom:4, color:"#1a1a2e" }}>{label}</div>
       {payload.map((p,i)=>(
         <div key={i} style={{ color:p.color || "#7c3aed" }}>
-          {p.name}: {typeof p.value === "number" && p.name !== "ໃບບິນ" ? formatKip(p.value) : p.value}
+          {p.name}: {typeof p.value === "number" && p.name !== "ໃບບິນ" ? maskKip(masked, p.value) : p.value}
         </div>
       ))}
     </div>
@@ -2329,8 +2389,8 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
           <BarChart data={dayTrend} margin={{ top:4, right:8, left:0, bottom:4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
             <XAxis dataKey="date" tick={{ fontSize:11, fill:"#6b7280" }} axisLine={false} tickLine={false} />
-            <YAxis tickFormatter={v => v > 0 ? `${(v/1000).toFixed(0)}K` : "0"} tick={{ fontSize:10, fill:"#9ca3af" }} axisLine={false} tickLine={false} width={36} />
-            <Tooltip content={<KipTooltip />} />
+            <YAxis tickFormatter={v => masked ? "" : v > 0 ? `${(v/1000).toFixed(0)}K` : "0"} tick={{ fontSize:10, fill:"#9ca3af" }} axisLine={false} tickLine={false} width={36} />
+            <Tooltip content={<KipTooltip masked={masked} />} />
             <Bar dataKey="ລາຍຮັບ" fill="#7c3aed" radius={[5,5,0,0]} maxBarSize={48} />
           </BarChart>
         </ResponsiveContainer>
@@ -2346,7 +2406,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
             <BarChart data={hourly} margin={{ top:4, right:4, left:-22, bottom:4 }}>
               <XAxis dataKey="hour" tick={{ fontSize:9, fill:"#9ca3af" }} axisLine={false} tickLine={false} />
               <YAxis hide />
-              <Tooltip content={<KipTooltip />} />
+              <Tooltip content={<KipTooltip masked={masked} />} />
               <Bar dataKey="ລາຍຮັບ" radius={[4,4,0,0]} maxBarSize={30}>
                 {hourly.map((entry, i) => (
                   <Cell key={i} fill={entry.ລາຍຮັບ > 0 ? "#f4d03f" : "#e5e7eb"} />
@@ -2387,8 +2447,8 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
             <BarChart data={topChartData} margin={{ top:4, right:8, left:0, bottom:4 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
               <XAxis dataKey="name" tick={{ fontSize:10, fill:"#6b7280" }} axisLine={false} tickLine={false} />
-              <YAxis tickFormatter={v => v > 0 ? `${(v/1000).toFixed(0)}K` : "0"} tick={{ fontSize:10, fill:"#9ca3af" }} axisLine={false} tickLine={false} width={36} />
-              <Tooltip content={<KipTooltip />} />
+              <YAxis tickFormatter={v => masked ? "" : v > 0 ? `${(v/1000).toFixed(0)}K` : "0"} tick={{ fontSize:10, fill:"#9ca3af" }} axisLine={false} tickLine={false} width={36} />
+              <Tooltip content={<KipTooltip masked={masked} />} />
               <Bar dataKey="ລາຍຮັບ" radius={[5,5,0,0]} maxBarSize={48}>
                 {topChartData.map((_,i) => <Cell key={i} fill={BAR_COLORS[i % BAR_COLORS.length]} />)}
               </Bar>
@@ -3414,10 +3474,11 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
   useEffect(()=>{ const id=setInterval(()=>setPendingIds(stor.get("pendingSales",[])),3000); return ()=>clearInterval(id); },[]);
   const pendingSet=new Set(pendingIds);
   const markPending=(id,ok)=>{ const p=stor.get("pendingSales",[]); const n=ok?p.filter(x=>x!==id):(p.includes(id)?p:[...p,id]); stor.set("pendingSales",n); setPendingIds(n); };
-  const voidOrder=(order,reason)=>{
+  const voidOrder=(order,reason,print)=>{
     const voidedOrder={...order,voided:true,voidReason:reason,voidedAt:new Date().toISOString()};
     const updated=sales.map(s=>s.id===order.id?voidedOrder:s);
     setSales(updated); stor.set("sales",updated); setVoidTarget(null);
+    if(print) setTimeout(()=>printReceipt(voidedOrder,shopInfo),150);
     syncOrder(voidedOrder).then(ok=>markPending(order.id,ok)).catch(()=>markPending(order.id,false));
   };
   // Owner-only: permanently remove a VOIDED bill (e.g. test transactions). Marked
@@ -3608,7 +3669,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
           );
         })}
       </div>
-      {voidTarget&&<VoidModal order={voidTarget} shopInfo={shopInfo} onVoid={(r)=>voidOrder(voidTarget,r)} onClose={()=>setVoidTarget(null)} />}
+      {voidTarget&&<VoidModal order={voidTarget} shopInfo={shopInfo} onVoid={(r,print)=>voidOrder(voidTarget,r,print)} onClose={()=>setVoidTarget(null)} />}
     </div>
   );
 }
@@ -4293,7 +4354,9 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
   const todayStr=new Date().toISOString().slice(0,10);
   // Today's takings stay visible (the person on duty counts the till against
   // them); anything from an earlier day is hidden unless the owner PIN is given.
-  const KS=(sh,v)=> (masked && String(sh.openedAt||"").slice(0,10)!==todayStr) ? MASK : formatKip(v);
+  // An open shift is hidden too: staff count the drawer before seeing the total.
+  const KS=(sh,v)=> (masked && (!sh.closedAt || String(sh.openedAt||"").slice(0,10)!==todayStr)) ? MASK : formatKip(v);
+  const KO=(v)=> masked ? MASK : formatKip(v);
   const [sortDir,setSortDir]=useState("desc");
   const [fCashier,setFCashier]=useState("all");
   const [fFrom,setFFrom]=useState("");
@@ -4343,7 +4406,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
   // The money lines shared by both places. `fmt` differs: the open shift always
   // shows real figures (the person on duty is counting against them), while
   // history hides anything from an earlier day behind the owner PIN.
-  const moneyLines=(m,fmt,showDelivery)=>{
+  const moneyLines=(m,fmt,showDelivery,fmtCash=fmt)=>{
     // Split by whether the money is already in hand. A delivery bill is revenue,
     // but the shop is not holding it yet, so the two are subtotalled separately
     // rather than run together into one number.
@@ -4352,7 +4415,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
     const row=(t)=>(
       <div key={t.id}>
         <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:t.tint }}>
-          <span>{t.icon} {t.full}</span><span>{fmt(t.amt)}</span>
+          <span>{t.icon} {t.full}</span><span>{(t.toTill?fmtCash:fmt)(t.amt)}</span>
         </div>
         {t.bank&&m.banks.map(x=>(
           <div key={x.b} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,paddingLeft:14,fontSize:11,color:x.unknown?"#9ca3af":"#6b7280",fontStyle:x.unknown?"italic":"normal" }}>
@@ -4364,7 +4427,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
     return (<>
       {now.map(row)}
       <div style={{ display:"flex",justifyContent:"space-between",marginTop:2,marginBottom:2,paddingTop:5,borderTop:"1px solid #e5e7eb",fontWeight:700 }}>
-        <span>ລວມທີ່ໄດ້ຮັບແລ້ວ / Received</span><span style={{ color:"#16a34a" }}>{fmt(receivedNow)}</span>
+        <span>ລວມທີ່ໄດ້ຮັບແລ້ວ / Received</span><span style={{ color:"#16a34a" }}>{fmtCash(receivedNow)}</span>
       </div>
       {/* Only on the review screens. The open shift keeps delivery in its own
           card so it is never mixed into the cashier's count. */}
@@ -4420,7 +4483,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
               <div style={{ background:"#f9f6f0",padding:12,borderRadius:8,marginBottom:14,fontSize:13 }}>
                 <div style={{ fontSize:13,fontWeight:700,marginBottom:8 }}>💰 ສະຫຼຸບເງິນໃນກະ / Money this shift</div>
                 <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ເງິນເລີ່ມ</span><span>{formatKip(currentShift.openingCash)}</span></div>
-                {moneyLines(m, formatKip)}
+                {moneyLines(m, formatKip, false, KO)}
                 {/* One line only — the itemised list with its delete buttons is in
                     the cash-out box below, so repeating it here would just be noise. */}
                 {m.out>0&&(
@@ -4429,8 +4492,9 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                   </div>
                 )}
                 <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #e5e7eb",paddingTop:6,marginTop:4,fontWeight:700 }}>
-                  <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"#16a34a" }}>{formatKip(m.expected)}</span>
+                  <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"#16a34a" }}>{KO(m.expected)}</span>
                 </div>
+                {masked&&<div style={{ fontSize:12,color:"#6b7280",marginTop:4 }}>🔒 ຍອດເງິນສົດ ຈະເຫັນຫຼັງຈາກນັບເງິນຕອນປິດກະ</div>}
               </div>
             ); })()}
 
@@ -4490,7 +4554,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                   <span>ລວມຈະໄດ້ຮັບ / Owed to shop</span><span>{formatKip(m.dlPayout)}</span>
                 </div>
                 <div style={{ display:"flex",justifyContent:"space-between",marginTop:8,paddingTop:6,borderTop:"1px dashed #fbcfe8",fontSize:12,color:"#6b7280" }}>
-                  <span>ຂາຍລວມທັງໝົດ (ລວມແອັບສົ່ງ) / All sales</span><span style={{ fontWeight:700 }}>{formatKip(m.total)}</span>
+                  <span>ຂາຍລວມທັງໝົດ (ລວມແອັບສົ່ງ) / All sales</span><span style={{ fontWeight:700 }}>{KO(m.total)}</span>
                 </div>
                 <div style={{ fontSize:10,color:"#9ca3af",marginTop:5 }}>ເຂົ້າ 📒 ບັນຊີ ອັດຕະໂນມັດ / Flows into the monthly accounts automatically</div>
               </div>
@@ -4612,7 +4676,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                   </>)}
                   {sh.closedAt&&<>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ຄາດວ່າ</span><span>{KS(sh,sh.expectedCash||0)}</span></div>
-                    <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ນັບໄດ້</span><span style={{ fontWeight:700 }}>{KS(sh,sh.closingCash)}</span></div>
+                    <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>{leftAtClose(sh)!=null?LEFT_MARK:"ນັບໄດ້"}</span><span style={{ fontWeight:700 }}>{KS(sh,sh.closingCash)}</span></div>
                     <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px dashed #e5e7eb",paddingTop:4,fontWeight:700 }}><span>ສ່ວນຕ່າງ</span><span style={{ color:sh.variance>=0?"#16a34a":"#dc2626" }}>{sh.variance>=0?"+":""}{KS(sh,sh.variance)}</span></div>
                   </>}
                   {sh.notes&&<div style={{ marginTop:6,fontSize:11,color:"#6b7280",fontStyle:"italic" }}>📝 {sh.notes}</div>}
@@ -4920,6 +4984,7 @@ export default function App() {
   const openShifts=shifts.filter(s=>!s.closedAt&&!s.deleted)
     .sort((a,b)=>(Date.parse(b.openedAt)||0)-(Date.parse(a.openedAt)||0));
   const currentShift=openShifts[0];
+  const lastClosed=shifts.filter(s=>s.closedAt&&!s.deleted).reduce((a,s)=>!a||Date.parse(s.closedAt)>Date.parse(a.closedAt)?s:a,null);
 
   // ── Settings cloud sync (menu, categories, add-ons, shop info) ──
   // These were local-only before, so editing the menu on one device never
@@ -5298,7 +5363,10 @@ export default function App() {
   };
   const updateSale=(o)=>{ const u=sales.map(s=>s.id===o.id?o:s);setSales(u);stor.set("sales",u);pushOrder(o); };
   const openShift=({cash,notes})=>{ const s={id:genId(),openedAt:new Date().toISOString(),openingCash:cash,cashier:ROLES[role].label,notes};const u=[...shifts,s];setShifts(u);stor.set("shifts",u);pushShift(s);setShiftModal(null); };
-  const closeShift=({cash,notes,expected,targetId})=>{ const tid=targetId||currentShift.id; const u=shifts.map(s=>s.id===tid?{...s,closedAt:new Date().toISOString(),closingCash:cash,expectedCash:expected,variance:cash-expected,notes:(s.notes?s.notes+" | ":"")+(notes||"")}:s);setShifts(u);stor.set("shifts",u);pushShift(u.find(s=>s.id===tid));setShiftModal(null); };
+  const closeShift=({cash,notes,expected,take,targetId})=>{ const tid=targetId||currentShift.id;
+    // Money taken out at closing is a till movement, never a cost.
+    if(take>0){ const now=new Date().toISOString(); addExpense({ id:genId(), name:"ເອົາອອກຕອນປິດກະ", nameLao:moveInfo("drop").en, type:moveInfo("drop").type, category:"cash_drop", amount:take, month:now.slice(0,7), date:now.slice(0,10), supplier:ROLES[role].label, paidFrom:"till", createdAt:now, deleted:false, shiftId:tid }); }
+    const u=shifts.map(s=>s.id===tid?{...s,closedAt:new Date().toISOString(),closingCash:cash,expectedCash:expected,variance:cash-expected,notes:(s.notes?s.notes+" | ":"")+(notes||"")}:s);setShifts(u);stor.set("shifts",u);pushShift(u.find(s=>s.id===tid));setShiftModal(null); };
 
   const resetTestData=async()=>{
     const c1=window.prompt("⚠️ ນີ້ຈະລຶບ Sales, Shifts, ແລະ Expenses ທັງໝົດ (ທັງໃນເຄື່ອງ ແລະ ໃນ Cloud).\nMenu, settings, QR ຈະຍັງຄົງຢູ່.\n\nພິມ RESET ເພື່ອຢືນຢັນ:");
@@ -5377,7 +5445,7 @@ export default function App() {
           fontSize:15, fontWeight:700, cursor:"pointer", maxWidth:"92%", textAlign:"center",
         }}>🔔 ຂາຍໃໝ່ / New sale &nbsp;·&nbsp; {saleAlert.text}</div>
       )}
-      {view==="pos"&&<POSView menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+      {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
       {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
@@ -5408,7 +5476,7 @@ export default function App() {
       <div className={`view-content layout-${mode}`} style={{ flex:1,minWidth:0,overflowY:"auto",overflowX:"hidden",paddingTop:"calc(44px + env(safe-area-inset-top, 0px))",paddingBottom:"calc(64px + env(safe-area-inset-bottom, 0px))" }}>
         <UpdateBanner />
         <OfflineBanner />
-        {view==="pos"&&<POSView menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+        {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
         {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
@@ -5436,7 +5504,7 @@ export default function App() {
           </button>
         ))}
       </div>
-      {shiftModal&&<ShiftModal type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
+      {shiftModal&&<ShiftModal lastClosed={lastClosed} type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
     </div>
   );
 
@@ -5472,7 +5540,7 @@ export default function App() {
         </div>
       </div>
       {viewContent}
-      {shiftModal&&<ShiftModal type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
+      {shiftModal&&<ShiftModal lastClosed={lastClosed} type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
     </div>
   );
 }
