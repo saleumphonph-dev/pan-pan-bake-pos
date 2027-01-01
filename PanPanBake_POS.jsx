@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-4";
+const BUILD_VERSION = "2027.01.01-5";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -1152,6 +1152,7 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
 // A bank is listed only once its app has been tested with an amount.
 const BANK_QR = {
   BCEL: "00020101021115312031041800520446mch6a6ada372e7f38590016A00526628466257701082771041802030020316mch6a6ada372e7f65204581253034185802LA5925 PAN PAN BAKERY SOUPHANSA6002VT62200716stk6a6adaa95fac76304DB99",
+  LDB: "00020101021115312031041800520446CH26217QIEP911038680016A00526628466257701087003041802030020325LRV26217VUY02HK1XQZ85DLLA5204546253034185802LA5915PAN PAN BAKERY 6015Vientiane Capit6304C9E0",
 };
 const emvCrc = (s) => {
   let c = 0xffff;
