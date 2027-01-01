@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-1";
+const BUILD_VERSION = "2027.01.01-2";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -69,6 +69,18 @@ const GROUP_RULES = [
   ["tart",      /tart|pie\b|ທາດ|ພາຍ|custard|ຄາດຕາດ|brulee/i],
   ["bread",     /bread|bun|toast|shokupan|roll|ປັງ|ເຂົ້າຈີ່|ກະທຽມ/i],
 ];
+// ── Sales channels ──
+// App menus are the same products at app prices, so the cashier picks the channel
+// once and then sees only that channel's tabs. The header colour shows which
+// price list is open.
+const CHANNELS = [
+  { id:"shop",  label:"🏠 ໜ້າຮ້ານ",   bar:"#1a1a2e", on:"#f4d03f" },
+  { id:"panda", label:"🐼 Foodpanda", bar:"#831843", on:"#fbcfe8", cats:["food_panda","drink_foodpanda"] },
+  { id:"eget",  label:"🛵 eGet",      bar:"#7c2d12", on:"#fed7aa", cats:["eget","drink_eget"] },
+];
+const channelOf = (cat) => CHANNELS.find(c => c.cats?.includes(cat)) || CHANNELS[0];
+const MORE_CATS = ["sales", "office_price"];  // behind the "more" chip
+const COUNTER_DRINKS = ["coffee", "matcha", "smoothie", "drinks"]; // one chip, split on the second row
 const SPECIAL_ORDER_PRICE = 200000; // a single button this dear is a set or a one-off order
 // Tabs whose prices differ from the counter price.
 const PRICED_ELSEWHERE = ["sales", "office_price", "food_panda", "drink_foodpanda", "eget", "drink_eget"];
@@ -1338,14 +1350,21 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const tScale = TEXT_SCALES[txtIdx];
   const fs = (px) => Math.round(px * tScale);
 
-  useEffect(() => { if (cat !== "__popular__" && !categories.find(c=>c.id===cat)) setCat(categories[0]?.id); }, [categories]);
+  useEffect(() => { if (!cat.startsWith("__") && !categories.find(c=>c.id===cat)) setCat(categories[0]?.id); }, [categories]);
 
   // Persist the in-progress order so it isn't lost on tab switch or refresh.
   useEffect(() => {
     stor.set("orderDraft", { cart, discount, note, parkedId, parkedName });
   }, [cart, discount, note, parkedId, parkedName]);
 
-  const pickCat = (id) => { setCat(id); setGroup("all"); setSearch(""); };
+  const pickCat = (id) => { setCat(id); setGroup("all"); setSearch(""); setShowMore(MORE_CATS.includes(id)); };
+  const channel = channelOf(cat);
+  const pickChannel = (c) => pickCat(c.cats ? c.cats[0] : categories[0]?.id || "bakery");
+  const [showMore, setShowMore] = useState(false);   // the rarely used shop tabs
+  const moreEnd = useRef(null);                      // bring the opened tabs into view, once
+  useEffect(() => { if (showMore) moreEnd.current?.scrollIntoView({ inline:"end",block:"nearest" }); }, [showMore]);
+  const [mixItem, setMixItem] = useState(null);      // item refused because its price list differs
+  const [showSizes, setShowSizes] = useState(false); // text + photo size, rarely changed
   const sellable = menu.filter(m => !m.hidden);   // paused items stay in admin and history only
   const q = search.trim().toLowerCase();
   const matchSearch = (m) => q==="" || (m.name||"").toLowerCase().includes(q) || (m.nameLao||"").toLowerCase().includes(q);
@@ -1354,17 +1373,29 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   // other prices, so a search there stays inside the tab.
   const isCounter = (id) => !PRICED_ELSEWHERE.includes(id);
   const searchAll = q!=="" && isCounter(cat);
-  const inTab = sellable.filter(m => searchAll ? isCounter(m.cat) : cat==="__popular__" ? m.popular : m.cat===cat);
-  const groups = !q && GROUPED_CATEGORIES.includes(cat)
+  const inTab = sellable.filter(m => searchAll ? isCounter(m.cat)
+    : q!=="" && channel.cats ? channel.cats.includes(m.cat)
+    : cat==="__popular__" ? m.popular : cat==="__drinks__" ? COUNTER_DRINKS.includes(m.cat) : m.cat===cat);
+  const groupOf = cat==="__drinks__" ? (m) => m.cat : menuGroup;
+  const groups = !q && cat==="__drinks__" ? categories.filter(c => COUNTER_DRINKS.includes(c.id) && inTab.some(m => m.cat===c.id))
+    : !q && GROUPED_CATEGORIES.includes(cat)
     ? MENU_GROUPS.map(g => ({ ...g, n: inTab.filter(m => menuGroup(m)===g.id).length })).filter(g => g.n > 0) : [];
   const activeGroup = groups.some(g => g.id===group) ? group : "all";
   const filtered = inTab
-    .filter(m => matchSearch(m) && (activeGroup==="all" || menuGroup(m)===activeGroup))
+    .filter(m => matchSearch(m) && (activeGroup==="all" || groupOf(m)===activeGroup))
     // best-sellers (🔥 ຂາຍດີ) float to the top within any view
     .sort((a,b) => (b.popular?1:0) - (a.popular?1:0));
   const popularCount = sellable.filter(m => m.popular).length;
+  const tabs = channel.cats
+    ? channel.cats.map((id,i) => ({ id, label:["🥐 ເຂົ້າໜົມ","☕ ເຄື່ອງດື່ມ"][i] })).filter(t => categories.some(c => c.id===t.id))
+    : categories.filter(c => channelOf(c.id).id==="shop" && (!COUNTER_DRINKS.includes(c.id) || c.id===categories.find(x => COUNTER_DRINKS.includes(x.id)).id))
+        .map(c => COUNTER_DRINKS.includes(c.id) ? { id:"__drinks__", label:"☕ ເຄື່ອງດື່ມ" } : c);
 
+  // One order, one price list: app prices and shop prices must not share a bill.
+  // Custom lines carry their own price, so they fit any order.
+  const cartChannel = (c => c && channelOf(c.cat))(cart.find(i => !i.custom));
   const onMenuClick = (item) => {
+    if (cartChannel && cartChannel.id !== channelOf(item.cat).id) { setMixItem(item); return; }
     // All drinks → show modal (sweetness level, plus add-ons for coffee/matcha)
     if (DRINK_CATEGORIES.includes(item.cat)) {
       setAddonItem(item);
@@ -1592,6 +1623,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       parkedName: parkedName || null,
     };
     onSale(order);
+    if (channel.cats) pickChannel(CHANNELS[0]);   // the next customer is usually at the counter
     playSaleSound(); // 🔔 chime on a completed sale
     setReceipt(order);
     // remove from parked if this was a resumed order
@@ -1627,6 +1659,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     setParkedId(parked.id);
     setParkedName(parked.name);
     setShowParkedList(false);
+    const first = parked.items.find(i => !i.custom);
+    if (first && channelOf(first.cat).id !== channel.id) pickChannel(channelOf(first.cat));
   };
 
   const deleteParked = (id) => {
@@ -1646,26 +1680,26 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const sizeControls = (
     <>
           {/* Menu text size: A−/A＋ (independent of the card/photo size below) */}
-          <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
-            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ໂຕໜັງສື</span>
+          <div style={{ display:"flex",alignItems:"center",gap:8,paddingLeft:8 }}>
+            <span style={{ fontSize:13,color:"#e5e7eb",whiteSpace:"nowrap" }}>ໂຕໜັງສື</span>
             <button onClick={()=>setTxt(txtIdx-1)} disabled={txtIdx<=0} title="ໂຕໜັງສືນ້ອຍລົງ / smaller text" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx<=0?"default":"pointer",
+              width:44,height:44,borderRadius:8,border:"none",cursor:txtIdx<=0?"default":"pointer",
               background:txtIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:12,fontWeight:700,lineHeight:1,padding:0
             }}>A−</button>
             <button onClick={()=>setTxt(txtIdx+1)} disabled={txtIdx>=TEXT_SCALES.length-1} title="ໂຕໜັງສືໃຫຍ່ຂຶ້ນ / bigger text" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
+              width:44,height:44,borderRadius:8,border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
               background:txtIdx>=TEXT_SCALES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:15,fontWeight:700,lineHeight:1,padding:0
             }}>A＋</button>
           </div>
           {/* Menu photo size: −/+ (zoom out = more per row, zoom in = bigger photos) */}
-          <div style={{ display:"flex",alignItems:"center",gap:4,paddingLeft:8 }}>
-            <span style={{ fontSize:11,color:"#9ca3af",whiteSpace:"nowrap" }}>ຂະໜາດ</span>
+          <div style={{ display:"flex",alignItems:"center",gap:8,paddingLeft:8 }}>
+            <span style={{ fontSize:13,color:"#e5e7eb",whiteSpace:"nowrap" }}>ຂະໜາດ</span>
             <button onClick={()=>setIdx(sizeIdx-1)} disabled={sizeIdx<=0} title="ນ້ອຍລົງ / smaller" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx<=0?"default":"pointer",
+              width:44,height:44,borderRadius:8,border:"none",cursor:sizeIdx<=0?"default":"pointer",
               background:sizeIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
             }}>−</button>
             <button onClick={()=>setIdx(sizeIdx+1)} disabled={sizeIdx>=MENU_SIZES.length-1} title="ໃຫຍ່ຂຶ້ນ / larger" style={{
-              width:30,height:30,borderRadius:8,border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
+              width:44,height:44,borderRadius:8,border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
               background:sizeIdx>=MENU_SIZES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
             }}>＋</button>
           </div>
@@ -1675,12 +1709,20 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   return (
     <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",background:"#f0ece4",overflow:"hidden" }}>
       <div style={{ flex:1,minWidth:0,display:"flex",flexDirection:"column",overflowY:"auto" }}>
-        <div style={{ padding:"10px 14px",background:"#1a1a2e",display:"flex",gap:8,alignItems:"center" }}>
+        <div style={{ padding:"10px 10px 8px",background:channel.bar,display:"flex",gap:8,alignItems:"center",flexWrap:mode==="desktop"?"nowrap":"wrap",flexShrink:0 }}>
+          <div role="tablist" style={{ display:"flex",boxSizing:"border-box",width:mode==="desktop"?"auto":"100%",background:"rgba(0,0,0,0.3)",borderRadius:12,padding:3,gap:3,flexShrink:0 }}>
+            {CHANNELS.map(c => { const on = c.id===channel.id; return (
+              <button key={c.id} role="tab" aria-selected={on} onClick={()=>pickChannel(c)} style={{
+                flex:mode==="desktop"?"none":1,minHeight:44,padding:"0 12px",borderRadius:10,border:"none",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",
+                background:on?c.on:"transparent",color:on?"#1a1a2e":"#f3f4f6",fontWeight:700,fontSize:14
+              }}>{c.label}</button>
+            ); })}
+          </div>
           <input placeholder="🔍 ຄົ້ນຫາ..." value={search} onChange={e=>setSearch(e.target.value)}
-            style={{ flex:1,padding:"10px 14px",borderRadius:10,border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:14,outline:"none" }} />
+            style={{ flex:1,minWidth:0,height:48,padding:"0 14px",borderRadius:10,border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:14,outline:"none" }} />
           {isMobile && (
             <button onClick={()=>setShowCartMobile(true)} style={{
-              padding:"10px 14px",borderRadius:10,border:"none",cursor:"pointer",
+              padding:"0 14px",minHeight:48,borderRadius:10,border:"none",cursor:"pointer",
               background: cart.length>0 ? "#f4d03f" : "rgba(255,255,255,0.12)",
               color: cart.length>0 ? "#1a1a2e" : "#fff",fontWeight:700,fontSize:13,position:"relative",whiteSpace:"nowrap"
             }}>
@@ -1693,7 +1735,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
             </button>
           )}
           <button onClick={()=>setShowParkedList(true)} style={{
-            padding:"10px 14px",borderRadius:10,border:"none",cursor:"pointer",
+            padding:"0 14px",minHeight:48,borderRadius:10,border:"none",cursor:"pointer",
             background: parkedOrders.length>0 ? "#ea580c" : "rgba(255,255,255,0.12)",
             color:"#fff",fontWeight:700,fontSize:13,position:"relative",whiteSpace:"nowrap"
           }}>
@@ -1704,40 +1746,28 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
               </span>
             )}
           </button>
-          {!isMobile && sizeControls}
+          <button onClick={()=>setShowSizes(v=>!v)} aria-expanded={showSizes} title="ຂະໜາດ / size" style={{ width:48,height:48,flexShrink:0,borderRadius:10,border:"none",cursor:"pointer",background:showSizes?"rgba(255,255,255,0.35)":"rgba(255,255,255,0.12)",color:"#fff",fontWeight:700,fontSize:15 }}>Aa</button>
         </div>
+        {showSizes && <div style={{ display:"flex",gap:10,padding:"0 10px 8px",background:channel.bar,justifyContent:"flex-end",flexWrap:"wrap",flexShrink:0 }}>{sizeControls}</div>}
         {parkedName && (
           <div style={{ padding:"8px 14px",background:"#fed7aa",fontSize:13,color:"#9a3412",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center" }}>
             <span>📋 ກຳລັງແກ້ໄຂ: <b>{parkedName}</b></span>
             <button onClick={clearWithUndo} style={{ padding:"4px 10px",background:"#fff",color:"#9a3412",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ຍົກເລີກ</button>
           </div>
         )}
-        <div style={{ display:"flex",background:"#1a1a2e",padding:"0 8px 8px",gap:6,overflowX:"auto",flexShrink:0,flexWrap:"wrap",alignItems:"center" }}>
-          {popularCount > 0 && (
-            <button onClick={()=>pickCat("__popular__")} style={{
-              padding:"8px 14px",borderRadius:20,border:"none",cursor:"pointer",
-              background:cat==="__popular__"?"#f4d03f":"rgba(244,208,63,0.18)",
-              color:cat==="__popular__"?"#1a1a2e":"#f4d03f",fontWeight:700,fontSize:13,whiteSpace:"nowrap"
-            }}>🔥 ຂາຍດີ</button>
-          )}
-          {categories.map(c => (
-            <button key={c.id} onClick={()=>pickCat(c.id)} style={{
-              padding:"8px 14px",borderRadius:20,border:"none",cursor:"pointer",
-              background:cat===c.id?"#f4d03f":"rgba(255,255,255,0.12)",
-              color:cat===c.id?"#1a1a2e":"#e5e7eb",fontWeight:cat===c.id?700:500,fontSize:13,whiteSpace:"nowrap"
-            }}>{c.label}{ADDON_CATEGORIES.includes(c.id) && " ✨"}</button>
-          ))}
-          <button onClick={()=>setCustomItem("new")} style={{
-            padding:"8px 14px",borderRadius:20,border:"1px dashed #f4d03f",cursor:"pointer",background:"transparent",
-            color:"#f4d03f",fontWeight:700,fontSize:13,whiteSpace:"nowrap"
-          }}>＋ ສັ່ງພິເສດ</button>
-          {isMobile && sizeControls}
+        <div style={{ display:"flex",scrollbarWidth:"none",background:channel.bar,padding:"0 10px 8px",gap:6,overflowX:"auto",flexShrink:0,alignItems:"center" }}>
+          {[...(popularCount > 0 && !channel.cats ? [{ id:"__popular__",label:"🔥 ຂາຍດີ" }] : []), ...tabs.filter(c => showMore || !MORE_CATS.includes(c.id))].map(c => { const on = cat===c.id; return (
+            <button key={c.id} ref={c.id===MORE_CATS[MORE_CATS.length-1] ? moreEnd : undefined} onClick={()=>pickCat(c.id)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",
+              background:on?channel.on:"rgba(255,255,255,0.14)",color:on?"#1a1a2e":"#f3f4f6",fontWeight:on?700:600 }}>{c.label}</button>
+          ); })}
+          {!channel.cats && tabs.some(c => MORE_CATS.includes(c.id)) && !showMore && <button aria-expanded="false" onClick={()=>setShowMore(true)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",background:"rgba(255,255,255,0.14)",color:"#f3f4f6",fontWeight:600 }}>⋯ ເພີ່ມເຕີມ</button>}
+          {!channel.cats && <button onClick={()=>setCustomItem("new")} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"1px dashed #f4d03f",background:"transparent",color:"#f4d03f",fontWeight:700 }}>＋ ສັ່ງພິເສດ</button>}
         </div>
         {groups.length > 1 && (
-          <div style={{ display:"flex",flexWrap:isMobile?"nowrap":"wrap",overflowX:"auto",gap:6,padding:"8px 10px",background:"#fff",borderBottom:"1px solid #e5e7eb",flexShrink:0,position:"sticky",top:0,zIndex:2 }}>
+          <div style={{ display:"flex",scrollbarWidth:"none",overflowX:"auto",gap:5,padding:"6px 10px",background:"#fff",borderBottom:"1px solid #e5e7eb",flexShrink:0,position:"sticky",top:0,zIndex:2 }}>
             {[{ id:"all",label:"ທັງໝົດ" }, ...groups].map(g => (
               <button key={g.id} onClick={()=>setGroup(g.id)} style={{
-                padding:"8px 11px",minHeight:44,flexShrink:0,borderRadius:10,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",
+                padding:"0 8px",minHeight:44,flexShrink:0,borderRadius:10,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",
                 border:activeGroup===g.id?"1px solid #1a1a2e":"1px solid #e5e7eb",
                 background:activeGroup===g.id?"#1a1a2e":"#f9fafb",
                 color:activeGroup===g.id?"#f4d03f":"#1a1a2e",fontWeight:activeGroup===g.id?700:600
@@ -1775,7 +1805,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       {!isMobile && (
       <div className="cart-sidebar" style={{ width:340,background:"#fff",display:"flex",flexDirection:"column",borderLeft:"1px solid #e5e7eb" }}>
         <div style={{ padding:"14px 20px",background:"#1a1a2e",color:"#f4d03f" }}>
-          <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ</div>
+          <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:8,background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"#1a1a2e",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
           <div style={{ fontSize:12,color:"#9ca3af",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
         </div>
         <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:"6px 14px" }}>{cartLines()}</div>
@@ -1789,7 +1819,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
           <div onClick={e=>e.stopPropagation()} style={{ width:"100%",maxHeight:"85vh",background:"#fff",borderRadius:"16px 16px 0 0",display:"flex",flexDirection:"column",animation:"slideUp 0.3s ease" }}>
             <div style={{ padding:"14px 20px",background:"#1a1a2e",color:"#f4d03f",display:"flex",justifyContent:"space-between",alignItems:"center" }}>
               <div>
-                <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ</div>
+                <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:8,background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"#1a1a2e",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
                 <div style={{ fontSize:12,color:"#9ca3af",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
               </div>
               <button onClick={()=>setShowCartMobile(false)} style={{ width:32,height:32,borderRadius:8,border:"none",background:"rgba(255,255,255,0.2)",color:"#fff",cursor:"pointer",fontSize:18 }}>✕</button>
@@ -1838,6 +1868,16 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         </div>
       )}
 
+      {mixItem && cartChannel && (
+        <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:16 }}>
+          <div role="alertdialog" style={{ background:"#fff",borderRadius:16,padding:22,maxWidth:380,width:"100%",boxSizing:"border-box" }}>
+            <div style={{ fontSize:18,fontWeight:700,marginBottom:10 }}>⚠️ ລາຄາບໍ່ຄືກັນ</div>
+            <div style={{ fontSize:15,lineHeight:1.6,marginBottom:16 }}>ໃບບິນນີ້ແມ່ນ <b>{cartChannel.label}</b>, ແຕ່ <b>{mixItem.name}</b> ແມ່ນລາຄາ <b>{channelOf(mixItem.cat).label}</b>.<br/>ໃສ່ໃບບິນດຽວກັນບໍ່ໄດ້.</div>
+            <button onClick={()=>{ setMixItem(null); pickChannel(cartChannel); }} style={{ width:"100%",minHeight:48,borderRadius:10,border:"none",background:"#1a1a2e",color:"#f4d03f",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປເມນູ {cartChannel.label}</button>
+            <button onClick={()=>{ setMixItem(null); setShowParkModal(true); }} style={{ width:"100%",minHeight:48,marginTop:8,borderRadius:10,border:"1px solid #ea580c",background:"#fff",color:"#c2410c",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>📋 ພັກໃບບິນນີ້ໄວ້ກ່ອນ</button>
+          </div>
+        </div>
+      )}
       {undo && cart.length===0 && (
         <div role="status" style={{ position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:isMobile?"calc(76px + env(safe-area-inset-bottom, 0px))":20,zIndex:990,background:"#1a1a2e",color:"#fff",borderRadius:12,padding:"6px 6px 6px 16px",display:"flex",alignItems:"center",gap:14,boxShadow:"0 6px 20px rgba(0,0,0,0.3)",whiteSpace:"nowrap" }}>
           <span style={{ fontSize:14 }}>ລ້າງລາຍການແລ້ວ</span>
