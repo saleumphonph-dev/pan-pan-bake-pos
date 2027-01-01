@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-2";
+const BUILD_VERSION = "2027.01.02-3";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -3440,7 +3440,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
 // ============================================================
 // ACCOUNTING (with addons in revenue)
 // ============================================================
-function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense, onDeleteExpense }) {
+function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAddExpense, onDeleteExpense }) {
   const K = (v) => maskKip(masked, v);
   const today=new Date().toISOString().slice(0,10);
   const [form,setForm]=useState({name:"",nameLao:"",supplier:"",type:"variable",category:"ingredients",amount:"",date:today,month:today.slice(0,7)});
@@ -3483,7 +3483,7 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
   const inpStyle={width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box"};
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
+    <div style={{ padding:phone?"14px 12px":"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20 }}>
         <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📒 ບັນຊີ</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>Income Statement</div></div>
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
@@ -3511,10 +3511,10 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
           </div>
         ))}
       </div>
-      <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:16 }}>
+      <div style={{ display:"grid",gridTemplateColumns:phone?"minmax(0,1fr)":"1fr 1fr",gap:16,marginBottom:16 }}>
         <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14,fontWeight:600,marginBottom:14 }}>➕ ເພີ່ມລາຍຈ່າຍ</div>
-          <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10 }}>
+          <div style={{ display:"grid",gridTemplateColumns:phone?"repeat(2,minmax(0,1fr))":"1fr 1fr",gap:8,marginBottom:10 }}>
             <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13 }}>
               <option value="fixed">🏠 ຄົງທີ່</option><option value="variable">📦 ແປຜັນ</option>
             </select>
@@ -3528,7 +3528,7 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
               <input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={inpStyle} />
             </div>
           ))}
-          <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:12 }}>
+          <div style={{ display:"grid",gridTemplateColumns:phone?"repeat(2,minmax(0,1fr))":"1fr 1fr",gap:8,marginBottom:12 }}>
             <div>
               <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>📅 ວັນທີ / Date</div>
               {/* Changing the date moves the month with it; the month can still be
@@ -3572,16 +3572,17 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
           {monthExp.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:monthExp.map(e=>{
             const cat=allCats.find(c=>c.id===e.category);
             return(
-              <div key={e.id} style={{ display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
+              <div key={e.id} style={{ display:"flex",alignItems:"center",gap:phone?"2px 8px":8,flexWrap:phone?"wrap":"nowrap",padding:"8px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
                 <span style={{ fontSize:10,padding:"2px 6px",borderRadius:"calc(4px * var(--r,1))",background:e.type==="fixed"?"var(--price-soft,#ede9fe)":"#fef3c7",color:e.type==="fixed"?"var(--price,#7c3aed)":"var(--amber,#d97706)" }}>{e.type==="fixed"?"ຄົງ":"ແປ"}</span>
-                <span style={{ fontSize:11,color:"var(--mute,#6b7280)",minWidth:80 }}>{cat?.label}</span>
+                <span style={{ fontSize:11,color:"var(--mute,#6b7280)",minWidth:phone?0:80 }}>{cat?.label}</span>
                 <span style={{ fontSize:11,color:"var(--faint,#9ca3af)",minWidth:52,whiteSpace:"nowrap" }}>{e.date?fmtDate(e.date):"—"}</span>
-                <div style={{ flex:1 }}>
+                {phone&&<span style={{ order:-1,flexBasis:"100%",height:0 }} />}
+                <div style={{ flex:1,order:phone?-2:0,minWidth:phone?0:"auto",overflowWrap:phone?"anywhere":"normal" }}>
                   <div style={{ fontSize:13,fontWeight:600 }}>{e.name}</div>
                   {(e.nameLao||e.supplier)&&<div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{e.nameLao}{e.nameLao&&e.supplier?" · ":""}{e.supplier?`🏪 ${e.supplier}`:""}</div>}
                 </div>
-                <span style={{ fontSize:13,fontWeight:700,color:"var(--bad,#dc2626)" }}>{K(e.amount)}</span>
-                <button onClick={()=>delExp(e.id)} style={{ padding:"4px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>✕</button>
+                <span style={{ fontSize:13,fontWeight:700,color:"var(--bad,#dc2626)",order:phone?-2:0 }}>{K(e.amount)}</span>
+                <button onClick={()=>delExp(e.id)} style={{ order:phone?-2:0,padding:phone?"8px 12px":"4px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>✕</button>
               </div>
             );
           })}
@@ -5851,7 +5852,7 @@ function PosApp() {
       {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
-      {view==="accounting"&&<AccountingView sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
+      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
       {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
     </div>
   );
@@ -5881,7 +5882,7 @@ function PosApp() {
         {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
-      {view==="accounting"&&<AccountingView sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
+      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
         {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
       </div>
       <div style={{ position:"fixed",bottom:0,left:0,right:0,height:"calc(64px + env(safe-area-inset-bottom, 0px))",background:"var(--bar,#1a1a2e)",display:"flex",alignItems:"flex-start",paddingBottom:"env(safe-area-inset-bottom, 0px)",zIndex:200,borderTop:"1px solid rgba(255,255,255,0.08)",boxSizing:"border-box" }}>
