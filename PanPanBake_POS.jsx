@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useContext, createContext, useLayoutEffect } from "react";
 import { useWindowSize } from "./src/hooks/useWindowSize.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from "recharts";
 import { supabase, syncOrder, syncShift, syncExpense, syncStaff, syncAttendance, syncRecipe, syncProduction, checkConnection, wipeAllCloudData, fetchSalesSince, fetchShiftsSince, fetchExpensesSince, fetchStaffSince, fetchAttendanceSince, fetchRecipesSince, fetchProductionSince, fetchRowIds, fetchSettingsMeta, fetchSettingValues, syncSetting, uploadMenuPhoto } from "./src/lib/supabase.js";
@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-7";
+const BUILD_VERSION = "2027.01.02-1";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -35,6 +35,74 @@ const ADDON_CATEGORIES = ["coffee", "matcha", "smoothie", "drinks", "drink_foodp
 
 // Categories that support sweetness level selection (all drinks, no charge)
 const DRINK_CATEGORIES = ["coffee", "matcha", "smoothie", "drinks", "drink_foodpanda", "drink_eget"];
+
+// ============================================================
+// LOOKS
+// Colours in the screens are written var(--name, <original>). The classic look sets
+// none of the names, so it always shows exactly the original colours. The other two
+// set them on #root only: printed slips live outside it and never change.
+// Icons: Lucide (ISC License, copyright Lucide Contributors 2022; portions Feather, MIT, Cole Bemis).
+// ============================================================
+const LOOKS = [
+  { id:"classic", label:"ແບບເດີມ", bg:"#f4d03f", fg:"#1a1a2e" },
+  { id:"french",  label:"ຝຣັ່ງ", bg:"#1d5a48", fg:"#f0d58c", font:"Federo&family=Noto+Serif+Lao:wght@400;600;700&family=Noto+Sans+Lao:wght@400;600;700" },
+  { id:"pro",     label:"ໄວ", bg:"#dcebff", fg:"#0b4aa6", font:"Barlow+Semi+Condensed:wght@500;600;700&family=Noto+Sans+Lao:wght@400;600;700" },
+];
+const Look = createContext({ look:"classic", setLook:()=>{} });
+const LOOK_CSS = `
+html[data-look=french] #root{--ok:#0f7a37;--ok2:#0f6b31;--warn:#b8400a;--amber:#945200;--pink:#b0185a;--bad:#c01c1c;--cyan:#0e6f88;--sky:#0369a1;--bar:#143a30;--hi:#e6c878;--hi-soft:rgba(230,200,120,.16);--gold:#f0d58c;--nav:#b4cabf;--ink:#1c2b26;--ink2:#3a4a43;--mute:#566660;--faint:#5f6f68;--page:#e6ece9;--card:#fff;--panel:#f1f5f3;--line:#d2dcd7;--line2:#b7c5be;--soft:#eaf0ed;--softer:#f5f8f6;--price:#1f3c88;--price-soft:#e3e9f8;--cta:#143a30;--cta-ink:#f0d58c;--r:.45;--font:Federo,'Noto Sans Lao','Segoe UI',sans-serif;font-synthesis:none}
+html[data-look=pro] #root{--ok:#0f7a37;--ok2:#0f6b31;--warn:#b8400a;--amber:#945200;--pink:#b0185a;--bad:#c01c1c;--cyan:#0e6f88;--sky:#0369a1;--bar:#1b2530;--hi:#9ad0ff;--hi-soft:rgba(154,208,255,.16);--gold:#9ad0ff;--nav:#b7c3cf;--ink:#15202b;--ink2:#33414e;--mute:#516070;--faint:#5d6b78;--page:#e6eaee;--card:#fff;--panel:#f1f4f7;--line:#d3dae1;--line2:#b9c4ce;--soft:#eaeef2;--softer:#f5f7f9;--price:#0b57c2;--price-soft:#dcebff;--cta:#0b7a43;--cta-ink:#fff;--r:.5;--font:'Barlow Semi Condensed','Noto Sans Lao','Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+html[data-look] #root :is(button,input,select,textarea):focus-visible{outline:3px solid var(--price);outline-offset:1px}
+.ppb-awning{flex-shrink:0;height:24px;position:relative;z-index:3;margin-bottom:-6px;filter:drop-shadow(0 2px 1px rgba(20,40,34,.28));background:linear-gradient(90deg,var(--aw) 50%,#fbfaf4 0) 0 0/56px 11px repeat-x,radial-gradient(circle at 14px 10px,var(--aw) 13.6px,transparent 14px) 0 0/56px 24px repeat-x,radial-gradient(circle at 42px 10px,#fbfaf4 13.6px,transparent 14px) 0 0/56px 24px repeat-x}
+#root .ppb-etal{display:flex;flex-direction:column;align-items:center;padding:0 0 10px;border:1px solid var(--line);border-radius:5px;background:#fff;color:var(--ink);overflow:hidden;text-align:center}
+.ppb-etal img{width:100%;object-fit:cover;display:block}
+.ppb-etal .ph{width:100%;display:flex;align-items:center;justify-content:center;background:var(--softer)}
+.ppb-etal .tag{margin:-17px 0 9px;padding:4px 11px 3px;background:#fff;color:var(--price);border:1px solid var(--price);border-radius:5px;box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--price),0 3px 6px 2px rgba(20,40,34,.25);line-height:1.25;white-space:nowrap;position:relative}
+.ppb-etal .en{line-height:1.2;padding:0 6px}
+.ppb-etal .la{line-height:1.45;padding:0 6px;color:var(--mute);font-family:'Noto Serif Lao','Noto Sans Lao',serif}
+#root .ppb-tile{position:relative;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 11px;text-align:left;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.ppb-tile::before{content:"";position:absolute;inset:0 auto 0 0;width:5px;background:var(--g)}
+#root .ppb-tile:active{background:var(--price-soft)}
+.ppb-tile img,.ppb-tile .ph{flex-shrink:0;object-fit:cover;border-radius:4px}
+.ppb-tile .ph{display:flex;align-items:center;justify-content:center;background:var(--soft)}
+.ppb-tile .tx{min-width:0;flex:1;display:flex;flex-direction:column}
+.ppb-tile b{font-weight:700;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ppb-tile small{color:var(--mute);line-height:1.25;font-weight:500;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ppb-tile i{font-style:normal;font-weight:700;color:var(--price);line-height:1.35}
+.ppb-tile .n{position:absolute;top:0;right:0;min-width:26px;height:26px;padding:0 6px;box-sizing:border-box;border-radius:0 0 0 8px;background:var(--cta);color:#fff;font-weight:700;font-size:16px;line-height:26px;text-align:center}
+.ppb-rail{width:86px;flex-shrink:0;overflow-y:auto;scrollbar-width:none;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column}
+#root .ppb-rail button{flex:1 0 56px;max-height:72px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;border-bottom:1px solid var(--soft);border-left:5px solid var(--g);border-radius:0;background:#fff;color:var(--ink);font-size:13px;font-weight:600;line-height:1.3;padding:2px}
+.ppb-rail button svg{color:var(--g)}
+#root .ppb-rail button[aria-pressed=true]{background:var(--bar);color:#fff}
+.ppb-rail button[aria-pressed=true] svg{color:#fff}
+
+@media (min-width:500px) and (max-width:900px){html[data-look=pro] #root .ppb-cats svg{display:none}html[data-look=pro] #root .ppb-cats button{padding:0 11px !important}}
+`;
+function applyLook(id) {
+  const l = LOOKS.find(x => x.id === id), d = document;
+  if (id === "classic") d.documentElement.removeAttribute("data-look"); else d.documentElement.dataset.look = id;
+  if (id !== "classic" && !d.getElementById("ppb-look")) { const e = d.createElement("style"); e.id = "ppb-look"; e.textContent = LOOK_CSS; d.head.appendChild(e); }
+  // Lettering comes from Google Fonts and is kept by the browser; without internet the
+  // device's own font is used.
+  if (l.font && !d.getElementById("ppb-font-"+id)) { const e = d.createElement("link"); e.id = "ppb-font-"+id; e.rel = "stylesheet"; e.href = `https://fonts.googleapis.com/css2?family=${l.font}&display=swap`; d.head.appendChild(e); }
+}
+const ICONS = {"store": "<path d='m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7'/><path d='M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8'/><path d='M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4'/><path d='M2 7h20'/><path d='M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7'/>", "shift": "<circle cx='12' cy='12' r='10'/><polyline points='12 6 12 12 16 14'/>", "dashboard": "<rect width='7' height='9' x='3' y='3' rx='1'/><rect width='7' height='5' x='14' y='3' rx='1'/><rect width='7' height='9' x='14' y='12' rx='1'/><rect width='7' height='5' x='3' y='16' rx='1'/>", "report": "<path d='M3 3v16a2 2 0 0 0 2 2h16'/><path d='m19 9-5 5-4-4-3 3'/>", "history": "<path d='M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z'/><path d='M14 8H8'/><path d='M16 12H8'/><path d='M13 16H8'/>", "staff": "<path d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M22 21v-2a4 4 0 0 0-3-3.87'/><path d='M16 3.13a4 4 0 0 1 0 7.75'/>", "production": "<path d='M2 22 16 8'/><path d='M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z'/><path d='M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/><path d='M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/><path d='M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/>", "recipe": "<rect width='16' height='20' x='4' y='2' rx='2'/><line x1='8' x2='16' y1='6' y2='6'/><line x1='16' x2='16' y1='14' y2='18'/><path d='M16 10h.01'/><path d='M12 10h.01'/><path d='M8 10h.01'/><path d='M12 14h.01'/><path d='M8 14h.01'/><path d='M12 18h.01'/><path d='M8 18h.01'/>", "accounting": "<path d='M2 6h4'/><path d='M2 10h4'/><path d='M2 14h4'/><path d='M2 18h4'/><rect width='16' height='20' x='4' y='2' rx='2'/><path d='M9.5 8h5'/><path d='M9.5 12H16'/><path d='M9.5 16H14'/>", "admin": "<path d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/><circle cx='12' cy='12' r='3'/>", "cart": "<circle cx='8' cy='21' r='1'/><circle cx='19' cy='21' r='1'/><path d='M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12'/>", "park": "<rect width='8' height='4' x='8' y='2' rx='1' ry='1'/><path d='M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2'/><path d='M12 11h4'/><path d='M12 16h4'/><path d='M8 11h.01'/><path d='M8 16h.01'/>", "trash": "<path d='M3 6h18'/><path d='M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6'/><path d='M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2'/><line x1='10' x2='10' y1='11' y2='17'/><line x1='14' x2='14' y1='11' y2='17'/>", "cash": "<rect width='20' height='12' x='2' y='6' rx='2'/><circle cx='12' cy='12' r='2'/><path d='M6 12h.01M18 12h.01'/>", "transfer": "<line x1='3' x2='21' y1='22' y2='22'/><line x1='6' x2='6' y1='18' y2='11'/><line x1='10' x2='10' y1='18' y2='11'/><line x1='14' x2='14' y1='18' y2='11'/><line x1='18' x2='18' y1='18' y2='11'/><polygon points='12 2 20 7 4 7'/>", "qr": "<rect width='5' height='5' x='3' y='3' rx='1'/><rect width='5' height='5' x='16' y='3' rx='1'/><rect width='5' height='5' x='3' y='16' rx='1'/><path d='M21 16h-3a2 2 0 0 0-2 2v3'/><path d='M21 21v.01'/><path d='M12 7v3a2 2 0 0 1-2 2H7'/><path d='M3 12h.01'/><path d='M12 3h.01'/><path d='M12 16v.01'/><path d='M16 12h1'/><path d='M21 12v.01'/><path d='M12 21v-1'/>", "foc": "<rect x='3' y='8' width='18' height='4' rx='1'/><path d='M12 8v13'/><path d='M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7'/><path d='M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5'/>", "eget": "<circle cx='18.5' cy='17.5' r='3.5'/><circle cx='5.5' cy='17.5' r='3.5'/><circle cx='15' cy='5' r='1'/><path d='M12 17.5V14l-3-3 4-3 2 3h2'/>", "foodpanda": "<path d='M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z'/><path d='M12 22V12'/><path d='m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7'/><path d='m7.5 4.27 9 5.15'/>", "flame": "<path d='M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z'/>", "all": "<rect width='7' height='7' x='3' y='3' rx='1'/><rect width='7' height='7' x='14' y='3' rx='1'/><rect width='7' height='7' x='14' y='14' rx='1'/><rect width='7' height='7' x='3' y='14' rx='1'/>", "phone": "<rect width='14' height='20' x='5' y='2' rx='2' ry='2'/><path d='M12 18h.01'/>", "tablet": "<rect width='16' height='20' x='4' y='2' rx='2' ry='2'/><line x1='12' x2='12.01' y1='18' y2='18'/>", "desktop": "<rect width='20' height='14' x='2' y='3' rx='2'/><line x1='8' x2='16' y1='21' y2='21'/><line x1='12' x2='12' y1='17' y2='21'/>", "user": "<path d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/>", "more": "<circle cx='12' cy='12' r='1'/><circle cx='19' cy='12' r='1'/><circle cx='5' cy='12' r='1'/>", "plus": "<path d='M5 12h14'/><path d='M12 5v14'/>", "croissant": "<path d='m4.6 13.11 5.79-3.21c1.89-1.05 4.79 1.78 3.71 3.71l-3.22 5.81C8.8 23.16.79 15.23 4.6 13.11Z'/><path d='m10.5 9.5-1-2.29C9.2 6.48 8.8 6 8 6H4.5C2.79 6 2 6.5 2 8.5a7.71 7.71 0 0 0 2 4.83'/><path d='M8 6c0-1.55.24-4-2-4-2 0-2.5 2.17-2.5 4'/><path d='m14.5 13.5 2.29 1c.73.3 1.21.7 1.21 1.5v3.5c0 1.71-.5 2.5-2.5 2.5a7.71 7.71 0 0 1-4.83-2'/><path d='M18 16c1.55 0 4-.24 4 2 0 2-2.17 2.5-4 2.5'/>", "cake": "<circle cx='9' cy='7' r='2'/><path d='M7.2 7.9 3 11v9c0 .6.4 1 1 1h16c.6 0 1-.4 1-1v-9c0-2-3-6-7-8l-3.6 2.6'/><path d='M16 13H3'/><path d='M16 17H3'/>", "cookie": "<path d='M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5'/><path d='M8.5 8.5v.01'/><path d='M16 15.5v.01'/><path d='M12 12v.01'/><path d='M11 17v.01'/><path d='M7 14v.01'/>", "choux": "<path d='M20.5 10a2.5 2.5 0 0 1-2.4-3H18a2.95 2.95 0 0 1-2.6-4.4 10 10 0 1 0 6.3 7.1c-.3.2-.8.3-1.2.3'/><circle cx='12' cy='12' r='3'/>", "coffee": "<path d='M10 2v2'/><path d='M14 2v2'/><path d='M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1'/><path d='M6 2v2'/>", "matcha": "<path d='M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z'/><path d='M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12'/>", "smoothie": "<path d='M2 17a5 5 0 0 0 10 0c0-2.76-2.5-5-5-3-2.5-2-5 .24-5 3Z'/><path d='M12 17a5 5 0 0 0 10 0c0-2.76-2.5-5-5-3-2.5-2-5 .24-5 3Z'/><path d='M7 14c3.22-2.91 4.29-8.75 5-12 1.66 2.38 4.94 9 5 12'/><path d='M22 9c-4.29 0-7.14-2.33-10-7 5.71 0 10 4.67 10 7Z'/>", "drinks": "<path d='m6 8 1.75 12.28a2 2 0 0 0 2 1.72h4.54a2 2 0 0 0 2-1.72L18 8'/><path d='M5 8h14'/><path d='M7 15a6.47 6.47 0 0 1 5 0 6.47 6.47 0 0 0 5 0'/><path d='m12 8 1-6h2'/>", "bread": "<path d='m2.37 11.223 8.372-6.777a2 2 0 0 1 2.516 0l8.371 6.777'/><path d='M21 15a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-5.25'/><path d='M3 15a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h9'/><path d='m6.67 15 6.13 4.6a2 2 0 0 0 2.8-.4l3.15-4.2'/><rect width='20' height='4' x='2' y='11' rx='1'/>", "sourdough": "<path d='M2 22 16 8'/><path d='M3.47 12.53 5 11l1.53 1.53a3.5 3.5 0 0 1 0 4.94L5 19l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M7.47 8.53 9 7l1.53 1.53a3.5 3.5 0 0 1 0 4.94L9 15l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M11.47 4.53 13 3l1.53 1.53a3.5 3.5 0 0 1 0 4.94L13 11l-1.53-1.53a3.5 3.5 0 0 1 0-4.94Z'/><path d='M20 2h2v2a4 4 0 0 1-4 4h-2V6a4 4 0 0 1 4-4Z'/><path d='M11.47 17.47 13 19l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L5 19l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/><path d='M15.47 13.47 17 15l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L9 15l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/><path d='M19.47 9.47 21 11l-1.53 1.53a3.5 3.5 0 0 1-4.94 0L13 11l1.53-1.53a3.5 3.5 0 0 1 4.94 0Z'/>", "shio": "<path d='M14 11a2 2 0 1 1-4 0 4 4 0 0 1 8 0 6 6 0 0 1-12 0 8 8 0 0 1 16 0 10 10 0 1 1-20 0 11.93 11.93 0 0 1 2.42-7.22 2 2 0 1 1 3.16 2.44'/>", "tart": "<path d='M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z'/><path d='M21.21 15.89A10 10 0 1 1 8 2.83'/>", "other": "<path d='M18.6 14.4c.8-.8.8-2 0-2.8l-8.1-8.1a4.95 4.95 0 1 0-7.1 7.1l8.1 8.1c.9.7 2.1.7 2.9-.1Z'/><path d='m22 22-5.5-5.5'/>", "special": "<rect x='3' y='8' width='18' height='4' rx='1'/><path d='M12 8v13'/><path d='M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7'/><path d='M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5'/>"};
+const TAB_ICON = { __popular__:"flame", bakery:"croissant", __drinks__:"coffee", coffee:"coffee", matcha:"matcha", smoothie:"smoothie", drinks:"drinks", cake:"cake", food_panda:"croissant", drink_foodpanda:"drinks", eget:"croissant", drink_eget:"drinks", sales:"special", office_price:"staff" };
+const GROUP_ICON = { shio:"shio", croissant:"croissant", tart:"tart", choux:"choux", cookie:"cookie", bread:"bread", sourdough:"sourdough", cake:"cake", other:"other", special:"special", coffee:"coffee", matcha:"matcha", smoothie:"smoothie", drinks:"drinks" };
+// One fixed colour per product type, so a type is found by colour before it is read.
+const GROUP_TINT = { all:"#15202B", shio:"#2F6FB3", croissant:"#E3A008", tart:"#E2571C", choux:"#0E8F8A", cookie:"#7B4B2A", bread:"#6C7A89", sourdough:"#5E8C31", cake:"#CF3F78", other:"#7D55C7", special:"#B3261E", coffee:"#7B4B2A", matcha:"#5E8C31", smoothie:"#CF3F78", drinks:"#2F6FB3" };
+const noEmoji = (t) => String(t||"").replace(/^[^\p{L}\p{N}]+/u, "");
+// The emoji in the classic look, a line icon in the others.
+function Ico({ n, e = null, s = 18 }) {
+  const { look } = useContext(Look);
+  if (look === "classic" || !ICONS[n]) return e;
+  return <svg aria-hidden="true" width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={look==="pro"?2.1:1.6} strokeLinecap="round" strokeLinejoin="round" style={{ verticalAlign:"-0.2em",flexShrink:0 }} dangerouslySetInnerHTML={{ __html:ICONS[n] }} />;
+}
+function Lab({ n, t }) {
+  const { look } = useContext(Look);
+  if (look === "classic") return t;
+  return <>{n && look==="pro" && <><Ico n={n} />{" "}</>}{noEmoji(t)}</>;
+}
 
 // ── Menu groups ──
 // The bakery tab outgrew one flat grid, so the POS shows a second row of chips.
@@ -74,7 +142,7 @@ const GROUP_RULES = [
 // once and then sees only that channel's tabs. The header colour shows which
 // price list is open.
 const CHANNELS = [
-  { id:"shop",  label:"🏠 ໜ້າຮ້ານ",   bar:"#1a1a2e", on:"#f4d03f" },
+  { id:"shop",  label:"🏠 ໜ້າຮ້ານ",   bar:"var(--bar,#1a1a2e)", on:"var(--hi,#f4d03f)" },
   { id:"panda", label:"🐼 Foodpanda", bar:"#831843", on:"#fbcfe8", cats:["food_panda","drink_foodpanda"] },
   { id:"eget",  label:"🛵 eGet",      bar:"#7c2d12", on:"#fed7aa", cats:["eget","drink_eget"] },
 ];
@@ -315,8 +383,8 @@ function EyeToggle({ masked, onToggle }) {
   if (onToggle === undefined) return null;
   return (
     <button onClick={onToggle} title={masked ? "ຕ້ອງໃສ່ລະຫັດເຈົ້າຂອງ / owner PIN required" : "ເຊື່ອງຕົວເລກ / hide amounts"}
-      style={{ padding:"7px 12px",borderRadius:8,cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap",
-        border:masked?"1px solid #fde68a":"1px solid #e5e7eb", background:masked?"#fffbeb":"#fff", color:masked?"#b45309":"#374151" }}>
+      style={{ padding:"7px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap",
+        border:masked?"1px solid #fde68a":"1px solid var(--line,#e5e7eb)", background:masked?"#fffbeb":"var(--card,#fff)", color:masked?"#b45309":"var(--ink2,#374151)" }}>
       {masked ? "🙈 ເບິ່ງຕົວເລກ / Show" : "👁️ ເຊື່ອງ / Hide"}
     </button>
   );
@@ -331,10 +399,10 @@ function EyeToggle({ masked, onToggle }) {
 // day off is recorded for the roster without ever touching the wage.
 const ATT_STATUS = [
   { id: "dayoff",     label: "🏖️ ມື້ພັກ",   en: "Day off",    short: "OFF", pay: 1,   color: "#0d9488" },
-  { id: "leave_paid", label: "🌴 ພັກຮ້ອນ",  en: "Paid leave", short: "AL",  pay: 1,   color: "#0891b2" },
-  { id: "sick",       label: "🤒 ພັກປ່ວຍ",  en: "Sick leave", short: "SL",  pay: 1,   color: "#7c3aed" },
-  { id: "half",       label: "🌗 ເຄິ່ງວັນ", en: "Half day",   short: "½",   pay: 0.5, color: "#d97706" },
-  { id: "absent",     label: "❌ ຂາດງານ",   en: "Absent",     short: "A",   pay: 0,   color: "#dc2626" },
+  { id: "leave_paid", label: "🌴 ພັກຮ້ອນ",  en: "Paid leave", short: "AL",  pay: 1,   color: "var(--cyan,#0891b2)" },
+  { id: "sick",       label: "🤒 ພັກປ່ວຍ",  en: "Sick leave", short: "SL",  pay: 1,   color: "var(--price,#7c3aed)" },
+  { id: "half",       label: "🌗 ເຄິ່ງວັນ", en: "Half day",   short: "½",   pay: 0.5, color: "var(--amber,#d97706)" },
+  { id: "absent",     label: "❌ ຂາດງານ",   en: "Absent",     short: "A",   pay: 0,   color: "var(--bad,#dc2626)" },
   { id: "late",       label: "⏰ ມາຊ້າ",    en: "Late",       short: "L",   pay: 1,   color: "#65a30d" },
   // Overtime: the person DID work (often a Sunday or holiday), so nothing is
   // deducted. The extra pay is typed in by hand — hours are recorded for the
@@ -900,15 +968,15 @@ function CustomItemModal({ item, onSave, onRemove, onCancel }) {
   const [qty, setQty] = useState(item ? String(item.qty) : "1");
   const p = Math.round(Number(price)), n = Math.round(Number(qty));
   const ok = name.trim() !== "" && p > 0 && n > 0;
-  const field = { width:"100%",padding:"11px 12px",borderRadius:8,border:"1px solid #d1d5db",fontSize:16,boxSizing:"border-box",fontFamily:"inherit" };
-  const label = { display:"block",fontSize:13,fontWeight:600,color:"#374151",marginBottom:12 };
+  const field = { width:"100%",padding:"11px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:16,boxSizing:"border-box",fontFamily:"inherit" };
+  const label = { display:"block",fontSize:13,fontWeight:600,color:"var(--ink2,#374151)",marginBottom:12 };
   const submit = (e) => {
     e.preventDefault();
     if (ok) onSave({ id: item?.id || `custom-${genId()}`, custom: true, cat: "custom", emoji: "🎁", name: name.trim(), nameLao: detail.trim(), price: p, qty: n, addons: [] });
   };
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100 }}>
-      <form onSubmit={submit} style={{ background:"#fff",borderRadius:16,maxWidth:420,width:"92%",maxHeight:"90vh",overflowY:"auto",padding:20,boxSizing:"border-box" }}>
+      <form onSubmit={submit} style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",maxWidth:420,width:"92%",maxHeight:"90vh",overflowY:"auto",padding:20,boxSizing:"border-box" }}>
         <div style={{ fontSize:18,fontWeight:700,marginBottom:14 }}>🎁 ສັ່ງພິເສດ</div>
         <label style={label}>ຊື່ສິນຄ້າ
           <input autoFocus value={name} onChange={e=>setName(e.target.value)} maxLength={60} placeholder="ເອແຄຄຣີມ" style={{ ...field,marginTop:4 }} />
@@ -924,14 +992,14 @@ function CustomItemModal({ item, onSave, onRemove, onCancel }) {
             <input type="number" inputMode="numeric" min="1" value={qty} onChange={e=>setQty(e.target.value)} style={{ ...field,marginTop:4 }} />
           </label>
         </div>
-        <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",padding:"12px 0",borderTop:"1px solid #e5e7eb" }}>
-          <span style={{ fontSize:14,color:"#6b7280" }}>ລວມ</span>
+        <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",padding:"12px 0",borderTop:"1px solid var(--line,#e5e7eb)" }}>
+          <span style={{ fontSize:14,color:"var(--mute,#6b7280)" }}>ລວມ</span>
           <span style={{ fontSize:22,fontWeight:700 }}>{formatKip(p > 0 && n > 0 ? p * n : 0)}</span>
         </div>
-        <button type="submit" disabled={!ok} style={{ width:"100%",padding:13,border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:ok?"pointer":"default",background:ok?"#f4d03f":"#e5e7eb",color:ok?"#1a1a2e":"#6b7280" }}>{item ? "ບັນທຶກ" : "ເພີ່ມໃສ່ລາຍການ"}</button>
+        <button type="submit" disabled={!ok} style={{ width:"100%",padding:13,border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:ok?"pointer":"default",background:ok?"var(--hi,#f4d03f)":"var(--line,#e5e7eb)",color:ok?"var(--ink,#1a1a2e)":"var(--mute,#6b7280)" }}>{item ? "ບັນທຶກ" : "ເພີ່ມໃສ່ລາຍການ"}</button>
         <div style={{ display:"flex",gap:8,marginTop:8 }}>
-          {item && <button type="button" onClick={onRemove} style={{ flex:1,padding:11,background:"#fff",color:"#dc2626",border:"1px solid #fecaca",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" }}>ລຶບອອກ</button>}
-          <button type="button" onClick={onCancel} style={{ flex:1,padding:11,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" }}>ຍົກເລີກ</button>
+          {item && <button type="button" onClick={onRemove} style={{ flex:1,padding:11,background:"var(--card,#fff)",color:"var(--bad,#dc2626)",border:"1px solid #fecaca",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,fontSize:14,cursor:"pointer" }}>ລຶບອອກ</button>}
+          <button type="button" onClick={onCancel} style={{ flex:1,padding:11,background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,fontSize:14,cursor:"pointer" }}>ຍົກເລີກ</button>
         </div>
       </form>
     </div>
@@ -970,13 +1038,13 @@ function AddonModal({ item, addons, onConfirm, onCancel }) {
 
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div style={{ background:"#fff",borderRadius:16,maxWidth:420,width:"90%",maxHeight:"90vh",display:"flex",flexDirection:"column" }}>
-        <div style={{ padding:"18px 20px",borderBottom:"1px solid #f3f4f6" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",maxWidth:420,width:"90%",maxHeight:"90vh",display:"flex",flexDirection:"column" }}>
+        <div style={{ padding:"18px 20px",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
           <div style={{ display:"flex",alignItems:"center",gap:10 }}>
             <span style={{ fontSize:32 }}>{item.emoji}</span>
             <div style={{ flex:1 }}>
               <div style={{ fontSize:16,fontWeight:700 }}>{item.name}</div>
-              <div style={{ fontSize:12,color:"#6b7280" }}>{item.nameLao} · {formatKip(item.price)}</div>
+              <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{item.nameLao} · {formatKip(item.price)}</div>
             </div>
           </div>
         </div>
@@ -984,22 +1052,22 @@ function AddonModal({ item, addons, onConfirm, onCancel }) {
         <div style={{ flex:1,overflowY:"auto",padding:"14px 20px" }}>
           {/* Sweetness Level — free, all drinks */}
           <div style={{ marginBottom:16 }}>
-            <div style={{ fontSize:13,fontWeight:700,color:"#1a1a2e",marginBottom:8 }}>
+            <div style={{ fontSize:13,fontWeight:700,color:"var(--ink,#1a1a2e)",marginBottom:8 }}>
               🍬 ລະດັບຄວາມຫວານ / Sweetness
-              <span style={{ fontSize:10,color:"#16a34a",fontWeight:400,marginLeft:6 }}>(ບໍ່ຄິດເງິນເພີ່ມ / free)</span>
+              <span style={{ fontSize:10,color:"var(--ok,#16a34a)",fontWeight:400,marginLeft:6 }}>(ບໍ່ຄິດເງິນເພີ່ມ / free)</span>
             </div>
             <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8 }}>
               {SWEETNESS_LEVELS.map(sw => {
                 const isOn = sweetness === sw.id;
                 return (
                   <button key={sw.id} onClick={() => setSweetness(sw.id)} style={{
-                    padding:"10px 12px",borderRadius:10,cursor:"pointer",textAlign:"left",
-                    border: isOn ? "2px solid #7c3aed" : "1px solid #e5e7eb",
-                    background: isOn ? "#7c3aed" : "#fff",
-                    color: isOn ? "#fff" : "#374151",
+                    padding:"10px 12px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",textAlign:"left",
+                    border: isOn ? "2px solid var(--price,#7c3aed)" : "1px solid var(--line,#e5e7eb)",
+                    background: isOn ? "var(--price,#7c3aed)" : "var(--card,#fff)",
+                    color: isOn ? "#fff" : "var(--ink2,#374151)",
                   }}>
                     <div style={{ fontSize:13,fontWeight:600 }}>{isOn && "✓ "}{sw.emoji} {sw.lao}</div>
-                    <div style={{ fontSize:11,color: isOn ? "#e9d5ff" : "#6b7280" }}>{sw.en}</div>
+                    <div style={{ fontSize:11,color: isOn ? "#e9d5ff" : "var(--mute,#6b7280)" }}>{sw.en}</div>
                   </button>
                 );
               })}
@@ -1008,23 +1076,23 @@ function AddonModal({ item, addons, onConfirm, onCancel }) {
 
           {Object.entries(groups).map(([groupId, groupAddons]) => (
             <div key={groupId} style={{ marginBottom:16 }}>
-              <div style={{ fontSize:13,fontWeight:700,color:"#1a1a2e",marginBottom:8 }}>
+              <div style={{ fontSize:13,fontWeight:700,color:"var(--ink,#1a1a2e)",marginBottom:8 }}>
                 {ADDON_GROUPS[groupId] || groupId}
-                {groupId === "milk" && <span style={{ fontSize:10,color:"#6b7280",fontWeight:400,marginLeft:6 }}>(ເລືອກ 1)</span>}
+                {groupId === "milk" && <span style={{ fontSize:10,color:"var(--mute,#6b7280)",fontWeight:400,marginLeft:6 }}>(ເລືອກ 1)</span>}
               </div>
               <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8 }}>
                 {groupAddons.map(a => {
                   const isOn = selected.find(s => s.id === a.id);
                   return (
                     <button key={a.id} onClick={() => toggle(a)} style={{
-                      padding:"10px 12px",borderRadius:10,cursor:"pointer",textAlign:"left",
-                      border: isOn ? "2px solid #1a1a2e" : "1px solid #e5e7eb",
-                      background: isOn ? "#1a1a2e" : "#fff",
-                      color: isOn ? "#f4d03f" : "#374151",
+                      padding:"10px 12px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",textAlign:"left",
+                      border: isOn ? "2px solid var(--bar,#1a1a2e)" : "1px solid var(--line,#e5e7eb)",
+                      background: isOn ? "var(--bar,#1a1a2e)" : "var(--card,#fff)",
+                      color: isOn ? "var(--gold,#f4d03f)" : "var(--ink2,#374151)",
                     }}>
                       <div style={{ fontSize:13,fontWeight:600 }}>{isOn && "✓ "}{a.name}</div>
-                      <div style={{ fontSize:11,color: isOn ? "#fde68a" : "#6b7280" }}>{a.nameLao}</div>
-                      <div style={{ fontSize:12,fontWeight:700,marginTop:3,color: isOn ? "#fde68a" : "#7c3aed" }}>+{formatKip(a.price)}</div>
+                      <div style={{ fontSize:11,color: isOn ? "var(--gold,#fde68a)" : "var(--mute,#6b7280)" }}>{a.nameLao}</div>
+                      <div style={{ fontSize:12,fontWeight:700,marginTop:3,color: isOn ? "var(--gold,#fde68a)" : "var(--price,#7c3aed)" }}>+{formatKip(a.price)}</div>
                     </button>
                   );
                 })}
@@ -1033,14 +1101,14 @@ function AddonModal({ item, addons, onConfirm, onCancel }) {
           ))}
         </div>
 
-        <div style={{ padding:"14px 20px",borderTop:"1px solid #f3f4f6",background:"#f9f6f0" }}>
+        <div style={{ padding:"14px 20px",borderTop:"1px solid var(--soft,#f3f4f6)",background:"var(--panel,#f9f6f0)" }}>
           <div style={{ display:"flex",justifyContent:"space-between",marginBottom:10,fontWeight:700,fontSize:16 }}>
             <span>ລາຄາລວມ</span>
-            <span style={{ color:"#7c3aed" }}>{formatKip(finalPrice)}</span>
+            <span style={{ color:"var(--price,#7c3aed)" }}>{formatKip(finalPrice)}</span>
           </div>
           <div style={{ display:"flex",gap:8 }}>
-            <button onClick={onCancel} style={{ flex:1,padding:12,background:"#f3f4f6",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
-            <button onClick={() => onConfirm(selected, sweetness)} style={{ flex:2,padding:12,background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມໃສ່ກະຕ່າ</button>
+            <button onClick={onCancel} style={{ flex:1,padding:12,background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
+            <button onClick={() => onConfirm(selected, sweetness)} style={{ flex:2,padding:12,background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມໃສ່ກະຕ່າ</button>
           </div>
         </div>
       </div>
@@ -1070,25 +1138,25 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
 
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.65)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999 }}>
-      <div style={{ background:"#fff",borderRadius:12,maxWidth:360,width:"90%",fontFamily:"monospace",maxHeight:"92vh",display:"flex",flexDirection:"column",overflow:"hidden" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",maxWidth:360,width:"90%",fontFamily:"monospace",maxHeight:"92vh",display:"flex",flexDirection:"column",overflow:"hidden" }}>
        <div style={{ flex:1,minHeight:0,overflowY:"auto" }}>
-        <div style={{ background:"#1a1a2e",color:"#f4d03f",padding:"18px 24px 14px",borderRadius:"12px 12px 0 0",textAlign:"center" }}>
+        <div style={{ background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",padding:"18px 24px 14px",borderRadius:"12px 12px 0 0",textAlign:"center" }}>
           {shopInfo.logo && <img src={shopInfo.logo} alt="logo" style={{ maxWidth:90,maxHeight:64,objectFit:"contain",marginBottom:8 }} />}
           <div style={{ fontSize:20,fontWeight:700,letterSpacing:2 }}>{shopInfo.name.toUpperCase()}</div>
-          <div style={{ fontSize:11,color:"#fde68a",marginTop:2 }}>{shopInfo.nameLao}</div>
+          <div style={{ fontSize:11,color:"var(--gold,#fde68a)",marginTop:2 }}>{shopInfo.nameLao}</div>
         </div>
-        <div style={{ padding:"12px 18px",background:"#f9f6f0",borderBottom:"1px dashed #ccc",fontSize:11,color:"#555",textAlign:"center" }}>
+        <div style={{ padding:"12px 18px",background:"var(--panel,#f9f6f0)",borderBottom:"1px dashed #ccc",fontSize:11,color:"#555",textAlign:"center" }}>
           <div>{shopInfo.addressEn}</div><div>{shopInfo.address}</div>
           <div style={{ color:"#888",marginTop:3 }}>{shopInfo.phone}</div>
         </div>
-        {isFOC && <div style={{ background:"#dcfce7",color:"#16a34a",textAlign:"center",fontWeight:900,fontSize:18,padding:8 }}>★ FOC / ຟຣີ ★</div>}
-        {order.voidReason && <div style={{ background:"#fee2e2",color:"#dc2626",textAlign:"center",fontWeight:700,fontSize:13,padding:8 }}>★ ຍົກເລີກ: {order.voidReason}</div>}
-        <div style={{ padding:"10px 18px",borderBottom:"1px dashed #ddd",fontSize:12,background:"#fff" }}>
+        {isFOC && <div style={{ background:"#dcfce7",color:"var(--ok,#16a34a)",textAlign:"center",fontWeight:900,fontSize:18,padding:8 }}>★ FOC / ຟຣີ ★</div>}
+        {order.voidReason && <div style={{ background:"#fee2e2",color:"var(--bad,#dc2626)",textAlign:"center",fontWeight:700,fontSize:13,padding:8 }}>★ ຍົກເລີກ: {order.voidReason}</div>}
+        <div style={{ padding:"10px 18px",borderBottom:"1px dashed #ddd",fontSize:12,background:"var(--card,#fff)" }}>
           {[["ໃບບິນ #",order.id.toUpperCase()],["ວັນທີ",fmtDT(order.date)],["ພະນັກງານ",order.cashier||"—"],["ຈ່າຍ",payLabel]].map(([l,v])=>(
             <div key={l} style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span style={{ color:"#888" }}>{l}</span><span style={{ fontWeight:600 }}>{v}</span></div>
           ))}
         </div>
-        <div style={{ padding:"10px 18px",background:"#fff",maxHeight:240,overflowY:"auto" }}>
+        <div style={{ padding:"10px 18px",background:"var(--card,#fff)",maxHeight:240,overflowY:"auto" }}>
           {order.items.map((it,i)=>{
             const lp = itemPrice(it);
             return (
@@ -1100,40 +1168,40 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
                 <div style={{ fontSize:11,color:"#888",display:"flex",justifyContent:"space-between" }}>
                   <span>{it.nameLao}</span><span>{it.qty} × {formatKip(lp)}</span>
                 </div>
-                {it.sweetness && <div style={{ fontSize:11,color:"#16a34a",paddingLeft:14 }}>{sweetLabel(it.sweetness)}</div>}
+                {it.sweetness && <div style={{ fontSize:11,color:"var(--ok,#16a34a)",paddingLeft:14 }}>{sweetLabel(it.sweetness)}</div>}
                 {(it.addons || []).map(a => (
-                  <div key={a.id} style={{ fontSize:11,color:"#7c3aed",paddingLeft:14 }}>+ {a.nameLao} ({formatKip(a.price)})</div>
+                  <div key={a.id} style={{ fontSize:11,color:"var(--price,#7c3aed)",paddingLeft:14 }}>+ {a.nameLao} ({formatKip(a.price)})</div>
                 ))}
               </div>
             );
           })}
         </div>
-        <div style={{ padding:"10px 18px",borderTop:"1px dashed #ddd",background:"#f9f6f0" }}>
+        <div style={{ padding:"10px 18px",borderTop:"1px dashed #ddd",background:"var(--panel,#f9f6f0)" }}>
           <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"#666" }}>
             <span>ລວມ ({order.items.reduce((s,i)=>s+i.qty,0)})</span><span>{formatKip(order.total)}</span>
           </div>
-          {order.discount > 0 && <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"#dc2626",marginTop:3 }}><span>ສ່ວນຫຼຸດ</span><span>-{formatKip(order.discount)}</span></div>}
-          <div style={{ display:"flex",justifyContent:"space-between",fontSize:18,fontWeight:700,marginTop:8,borderTop:"2px solid #1a1a2e",paddingTop:8 }}>
+          {order.discount > 0 && <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"var(--bad,#dc2626)",marginTop:3 }}><span>ສ່ວນຫຼຸດ</span><span>-{formatKip(order.discount)}</span></div>}
+          <div style={{ display:"flex",justifyContent:"space-between",fontSize:18,fontWeight:700,marginTop:8,borderTop:"2px solid var(--bar,#1a1a2e)",paddingTop:8 }}>
             <span>ທັງໝົດ</span>
-            <span style={{ color:isFOC?"#16a34a":"#1a1a2e" }}>{isFOC?"FOC ★":formatKip(net)}</span>
+            <span style={{ color:isFOC?"var(--ok,#16a34a)":"var(--ink,#1a1a2e)" }}>{isFOC?"FOC ★":formatKip(net)}</span>
           </div>
           {order.payment==="cash" && order.received && (
             <>
-              <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,marginTop:4,color:"#16a34a" }}><span>ຮັບ</span><span>{formatKip(order.received)}</span></div>
-              <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"#7c3aed" }}><span>ທອນ</span><span>{formatKip(order.received-net)}</span></div>
+              <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,marginTop:4,color:"var(--ok,#16a34a)" }}><span>ຮັບ</span><span>{formatKip(order.received)}</span></div>
+              <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"var(--price,#7c3aed)" }}><span>ທອນ</span><span>{formatKip(order.received-net)}</span></div>
             </>
           )}
         </div>
-        <div style={{ padding:"8px 18px 14px",textAlign:"center",fontSize:11,color:"#888",background:"#f9f6f0",borderTop:"1px dashed #ddd" }}>{shopInfo.footer}</div>
-        <div style={{ padding:"10px 16px 4px",background:"#f9f6f0",fontFamily:"'Noto Sans Lao',sans-serif" }}>
-          <div style={{ fontSize:12,fontWeight:700,color:"#374151",marginBottom:5 }}>📝 ໝາຍເຫດ / Remark <span style={{ fontWeight:400,color:"#9ca3af" }}>(ຊື່ລູກຄ້າ, ເບີໂທ, ທີ່ຢູ່)</span></div>
-          <textarea value={remark} onChange={e=>setRemark(e.target.value)} rows={3} placeholder={"ຊື່ລູກຄ້າ / Name\nເບີໂທ / Phone\nທີ່ຢູ່ / Address"} style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #d1d5db",fontSize:13,boxSizing:"border-box",resize:"vertical",fontFamily:"'Noto Sans Lao',sans-serif" }} />
+        <div style={{ padding:"8px 18px 14px",textAlign:"center",fontSize:11,color:"#888",background:"var(--panel,#f9f6f0)",borderTop:"1px dashed #ddd" }}>{shopInfo.footer}</div>
+        <div style={{ padding:"10px 16px 4px",background:"var(--panel,#f9f6f0)",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)"}}>
+          <div style={{ fontSize:12,fontWeight:700,color:"var(--ink2,#374151)",marginBottom:5 }}>📝 ໝາຍເຫດ / Remark <span style={{ fontWeight:400,color:"var(--faint,#9ca3af)" }}>(ຊື່ລູກຄ້າ, ເບີໂທ, ທີ່ຢູ່)</span></div>
+          <textarea value={remark} onChange={e=>setRemark(e.target.value)} rows={3} placeholder={"ຊື່ລູກຄ້າ / Name\nເບີໂທ / Phone\nທີ່ຢູ່ / Address"} style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:13,boxSizing:"border-box",resize:"vertical",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)"}} />
         </div>
        </div>
         {/* Outside the scrolling part, so a long bill never pushes them off the screen. */}
-        <div style={{ display:"flex",gap:8,padding:"10px 16px 14px",background:"#f9f6f0",borderTop:"1px solid #e5e7eb",flexShrink:0 }}>
-          <button onClick={doPrint} style={{ flex:1,minHeight:48,padding:10,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ</button>
-          <button onClick={onClose} style={{ flex:1,minHeight:48,padding:10,background:"#e5e7eb",color:"#374151",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>✕ ປິດ</button>
+        <div style={{ display:"flex",gap:8,padding:"10px 16px 14px",background:"var(--panel,#f9f6f0)",borderTop:"1px solid var(--line,#e5e7eb)",flexShrink:0 }}>
+          <button onClick={doPrint} style={{ flex:1,minHeight:48,padding:10,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ</button>
+          <button onClick={onClose} style={{ flex:1,minHeight:48,padding:10,background:"var(--line,#e5e7eb)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",fontSize:14 }}>✕ ປິດ</button>
         </div>
       </div>
     </div>
@@ -1241,14 +1309,14 @@ function QRModal({ amount, bank, onConfirm, onCancel }) {
   const d = m.map((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : "").join("")).join("");
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100,padding:12 }}>
-      <div role="dialog" aria-label="QR" style={{ background:"#fff",borderRadius:16,padding:18,maxWidth:420,width:"100%",maxHeight:"100%",overflowY:"auto",boxSizing:"border-box",textAlign:"center" }}>
+      <div role="dialog" aria-label="QR" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:18,maxWidth:420,width:"100%",maxHeight:"100%",overflowY:"auto",boxSizing:"border-box",textAlign:"center" }}>
         <div style={{ fontSize:18,fontWeight:700 }}>📲 ສະແກນເພື່ອຈ່າຍ · {bank}</div>
-        <div style={{ fontSize:32,fontWeight:800,color:"#1a1a2e",margin:"4px 0" }}>{formatKip(amount)}</div>
-        <svg viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" style={{ display:"block",width:"100%",maxWidth:"min(360px, 52vh)",margin:"0 auto",background:"#fff" }}><path d={d} fill="#000" /></svg>
-        <div style={{ fontSize:13,color:"#92400e",background:"#fef3c7",borderRadius:8,padding:"8px 10px",margin:"8px 0 12px",lineHeight:1.5 }}>⚠️ ກວດເບິ່ງແຈ້ງເຕືອນຂອງທະນາຄານກ່ອນ ແລ້ວຈຶ່ງກົດ "ໄດ້ຮັບເງິນແລ້ວ"</div>
+        <div style={{ fontSize:32,fontWeight:800,color:"var(--ink,#1a1a2e)",margin:"4px 0" }}>{formatKip(amount)}</div>
+        <svg viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" style={{ display:"block",width:"100%",maxWidth:"min(360px, 52vh)",margin:"0 auto",background:"var(--card,#fff)" }}><path d={d} fill="#000" /></svg>
+        <div style={{ fontSize:13,color:"#92400e",background:"#fef3c7",borderRadius:"calc(8px * var(--r,1))",padding:"8px 10px",margin:"8px 0 12px",lineHeight:1.5 }}>⚠️ ກວດເບິ່ງແຈ້ງເຕືອນຂອງທະນາຄານກ່ອນ ແລ້ວຈຶ່ງກົດ "ໄດ້ຮັບເງິນແລ້ວ"</div>
         <div style={{ display:"flex",gap:8 }}>
-          <button onClick={onCancel} style={{ flex:1,minHeight:48,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປ</button>
-          <button onClick={onConfirm} style={{ flex:2,minHeight:48,background:"#15803d",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>✅ ໄດ້ຮັບເງິນແລ້ວ</button>
+          <button onClick={onCancel} style={{ flex:1,minHeight:48,background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປ</button>
+          <button onClick={onConfirm} style={{ flex:2,minHeight:48,background:"var(--ok2,#15803d)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>✅ ໄດ້ຮັບເງິນແລ້ວ</button>
         </div>
       </div>
     </div>
@@ -1262,19 +1330,19 @@ function VoidModal({ order, shopInfo, onVoid, onClose }) {
   const [reason, setReason] = useState("");
   // The cancelled slip is only printed together with the cancellation itself.
   const go = (print) => { const why = reason.trim(); if (!why) return alert("ກະລຸນາໃສ່ເຫດຜົນ"); onVoid(why, print); };
-  const b = (bg, fg) => ({ padding:13,background:bg,color:fg,border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14 });
+  const b = (bg, fg) => ({ padding:13,background:bg,color:fg,border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:14 });
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div role="dialog" style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:400,width:"90%",boxSizing:"border-box" }}>
+      <div role="dialog" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:24,maxWidth:400,width:"90%",boxSizing:"border-box" }}>
         <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>⚠️ ຍົກເລີກບິນ #{order.id.toUpperCase()}</div>
-        <div style={{ fontSize:13,color:"#6b7280",marginBottom:14 }}>{fmtDT(order.date)} · {formatKip(order.total-(order.discount||0))}</div>
+        <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:14 }}>{fmtDT(order.date)} · {formatKip(order.total-(order.discount||0))}</div>
         <input value={reason} onChange={(e)=>setReason(e.target.value)} placeholder="ເຫດຜົນ: ຈ່າຍຜິດ, ສັ່ງຜິດ..."
-          style={{ width:"100%",padding:"12px",borderRadius:8,border:"1px solid #d1d5db",fontSize:14,boxSizing:"border-box",marginBottom:12 }} />
+          style={{ width:"100%",padding:"12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:14,boxSizing:"border-box",marginBottom:12 }} />
         <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
           <button onClick={()=>go(false)} style={b("#dc2626","#fff")}>🚫 ຍົກເລີກບິນ</button>
           <button onClick={()=>go(true)} style={b("#fff7ed","#9a3412")}>🚫 ຍົກເລີກບິນ + 🖨️ ພິມໃບຍົກເລີກ</button>
           <button onClick={onClose} style={b("#f3f4f6","#374151")}>← ບໍ່ຍົກເລີກ</button>
-          <div style={{ borderTop:"1px solid #e5e7eb",margin:"4px 0" }} />
+          <div style={{ borderTop:"1px solid var(--line,#e5e7eb)",margin:"4px 0" }} />
           <button onClick={()=>setTimeout(()=>printReceipt(order,shopInfo),50)} style={b("#1a1a2e","#f4d03f")}>🖨️ ພິມບິນເດີມຄືນ (ບໍ່ຍົກເລີກ)</button>
         </div>
       </div>
@@ -1357,32 +1425,32 @@ function ShiftModal({ type, currentShift, lastClosed, sales, expenses = [], onSu
     onSubmit({ cash:keep, take, expected:expected-take, notes:note });
   };
 
-  const inp = { width:"100%",padding:"12px 14px",borderRadius:10,border:"1px solid #d1d5db",fontSize:20,fontWeight:700,boxSizing:"border-box" };
+  const inp = { width:"100%",padding:"12px 14px",borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:20,fontWeight:700,boxSizing:"border-box" };
   const line = (k, v, st) => <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,...st }}><span>{k}</span><span>{v}</span></div>;
-  const grey = { flex:1,padding:13,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:14,cursor:"pointer" };
-  const main = (on, bg, fg) => ({ flex:2,padding:13,background:on?bg:"#e5e7eb",color:on?fg:"#9ca3af",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:on?"pointer":"not-allowed" });
+  const grey = { flex:1,padding:13,background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,fontSize:14,cursor:"pointer" };
+  const main = (on, bg, fg) => ({ flex:2,padding:13,background:on?bg:"var(--line,#e5e7eb)",color:on?fg:"var(--faint,#9ca3af)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:on?"pointer":"not-allowed" });
 
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:step==="count"?"flex-start":"center",justifyContent:"center",zIndex:1000,padding:12 }}>
-      <div role="dialog" style={{ background:"#fff",borderRadius:16,padding:22,maxWidth:440,width:"100%",maxHeight:"94vh",overflowY:"auto",boxSizing:"border-box" }}>
+      <div role="dialog" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:22,maxWidth:440,width:"100%",maxHeight:"94vh",overflowY:"auto",boxSizing:"border-box" }}>
         <div style={{ fontSize:20,fontWeight:700,marginBottom:12 }}>
           {closing?"🌙 ປິດກະ":"🌅 ເປີດກະ"}
-          {closing&&<span style={{ fontSize:13,fontWeight:600,color:"#6b7280",marginLeft:8 }}>{step==="count"?"1/2 ນັບເງິນ":"2/2 ກວດ ແລະ ປິດ"}</span>}
+          {closing&&<span style={{ fontSize:13,fontWeight:600,color:"var(--mute,#6b7280)",marginLeft:8 }}>{step==="count"?"1/2 ນັບເງິນ":"2/2 ກວດ ແລະ ປິດ"}</span>}
         </div>
 
         {step==="count" && (<>
-          <div style={{ fontSize:14,color:"#374151",marginBottom:6 }}>{closing?"ນັບເງິນສົດທັງໝົດໃນລິ້ນຊັກ ແລ້ວໃສ່ຈຳນວນ (₭)":"ນັບເງິນສົດເລີ່ມໃນລິ້ນຊັກ (₭)"}</div>
+          <div style={{ fontSize:14,color:"var(--ink2,#374151)",marginBottom:6 }}>{closing?"ນັບເງິນສົດທັງໝົດໃນລິ້ນຊັກ ແລ້ວໃສ່ຈຳນວນ (₭)":"ນັບເງິນສົດເລີ່ມໃນລິ້ນຊັກ (₭)"}</div>
           <input type="number" inputMode="numeric" value={cash} onChange={e=>{setCash(e.target.value);setAsk(false);}} onKeyDown={e=>{ if(e.key==="Enter") next(); }} autoFocus placeholder="0" style={inp} />
-          <div style={{ fontSize:15,fontWeight:700,color:filled?"#1a1a2e":"#9ca3af",margin:"6px 2px 12px" }}>= {filled?formatKip(n):"—"}</div>
-          {closing && <div style={{ fontSize:12,color:"#6b7280",marginBottom:14 }}>ຍອດທີ່ລະບົບຄາດໄວ້ ຈະສະແດງຫຼັງຈາກໃສ່ຈຳນວນທີ່ນັບ</div>}
-          {!closing && <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="ໝາຍເຫດ..." style={{ width:"100%",padding:10,borderRadius:10,border:"1px solid #e5e7eb",fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:14 }} />}
+          <div style={{ fontSize:15,fontWeight:700,color:filled?"var(--ink,#1a1a2e)":"var(--faint,#9ca3af)",margin:"6px 2px 12px" }}>= {filled?formatKip(n):"—"}</div>
+          {closing && <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:14 }}>ຍອດທີ່ລະບົບຄາດໄວ້ ຈະສະແດງຫຼັງຈາກໃສ່ຈຳນວນທີ່ນັບ</div>}
+          {!closing && <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={2} placeholder="ໝາຍເຫດ..." style={{ width:"100%",padding:10,borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:14 }} />}
           {ask && warn && (
-            <div role="alert" style={{ background:"#fff7ed",border:"1px solid #fdba74",borderRadius:10,padding:12,marginBottom:14 }}>
+            <div role="alert" style={{ background:"#fff7ed",border:"1px solid #fdba74",borderRadius:"calc(10px * var(--r,1))",padding:12,marginBottom:14 }}>
               <div style={{ fontSize:14,fontWeight:700,color:"#9a3412",marginBottom:4 }}>⚠️ {formatKip(n)} ຖືກແລ້ວບໍ?</div>
               <div style={{ fontSize:13,color:"#9a3412",marginBottom:10 }}>{differs?`ກະກ່ອນເຫຼືອເງິນໄວ້ ${formatKip(prevLeft)}`:zero?"ບໍ່ມີເງິນເລີ່ມໃນລິ້ນຊັກ":"ຈຳນວນນີ້ຜິດປົກກະຕິ ກະລຸນາກວດເລກສູນ"}</div>
               <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
                 {guess && <button onClick={()=>{setCash(String(guess));setAsk(false);}} style={{ ...main(true,"#16a34a","#fff"),flex:"1 1 140px" }}>ແກ້ເປັນ {formatKip(guess)}</button>}
-                <button onClick={()=>{setSure(n);setAsk(false);}} style={{ ...grey,background:"#fff",border:"1px solid #fdba74",flex:"1 1 140px" }}>ຖືກແລ້ວ {formatKip(n)}</button>
+                <button onClick={()=>{setSure(n);setAsk(false);}} style={{ ...grey,background:"var(--card,#fff)",border:"1px solid #fdba74",flex:"1 1 140px" }}>ຖືກແລ້ວ {formatKip(n)}</button>
               </div>
             </div>
           )}
@@ -1393,31 +1461,31 @@ function ShiftModal({ type, currentShift, lastClosed, sales, expenses = [], onSu
         </>)}
 
         {step==="review" && (<>
-          <div style={{ background:diff===0?"#f0fdf4":diff<0?"#fef2f2":"#fffbeb",border:`1px solid ${diff===0?"#86efac":diff<0?"#fca5a5":"#fcd34d"}`,borderRadius:10,padding:12,marginBottom:10 }}>
+          <div style={{ background:diff===0?"#f0fdf4":diff<0?"#fef2f2":"#fffbeb",border:`1px solid ${diff===0?"#86efac":diff<0?"#fca5a5":"#fcd34d"}`,borderRadius:"calc(10px * var(--r,1))",padding:12,marginBottom:10 }}>
             {line("ນັບໄດ້", formatKip(n), { fontSize:14,fontWeight:700 })}
             {line("ຄາດວ່າ", formatKip(expected), { fontSize:14 })}
-            <div style={{ fontSize:17,fontWeight:700,marginTop:4,color:diff===0?"#15803d":diff<0?"#b91c1c":"#b45309" }}>{diff===0?"✅ ກົງກັນ":diff<0?`ຂາດ ${formatKip(-diff)}`:`ເກີນ ${formatKip(diff)}`}</div>
+            <div style={{ fontSize:17,fontWeight:700,marginTop:4,color:diff===0?"var(--ok2,#15803d)":diff<0?"#b91c1c":"#b45309" }}>{diff===0?"✅ ກົງກັນ":diff<0?`ຂາດ ${formatKip(-diff)}`:`ເກີນ ${formatKip(diff)}`}</div>
           </div>
-          <div style={{ background:"#f9f6f0",padding:12,borderRadius:10,marginBottom:12,fontSize:13 }}>
+          <div style={{ background:"var(--panel,#f9f6f0)",padding:12,borderRadius:"calc(10px * var(--r,1))",marginBottom:12,fontSize:13 }}>
             {line("ເງິນເລີ່ມ", formatKip(currentShift.openingCash))}
-            {line("+ 💵 ເງິນສົດ", formatKip(cashIn), { color:"#15803d" })}
-            {spent>0 && line("− 💸 ຈ່າຍອອກ", formatKip(spent), { color:"#dc2626" })}
+            {line("+ 💵 ເງິນສົດ", formatKip(cashIn), { color:"var(--ok2,#15803d)" })}
+            {spent>0 && line("− 💸 ຈ່າຍອອກ", formatKip(spent), { color:"var(--bad,#dc2626)" })}
             {dropped>0 && line("− 🏦 ເກັບເງິນ", formatKip(dropped), { color:"#2563eb" })}
-            {rows.map(r => <div key={r.id}>{line(`${r.icon} ${r.full}`, formatKip(r.amt), { color:r.tint,borderTop:"1px solid #e5e7eb",paddingTop:5,marginTop:5 })}</div>)}
-            {banks.map(x => <div key={x.b}>{line(`└ ${x.b}`, formatKip(x.amt), { paddingLeft:10,fontSize:12,color:"#6b7280" })}</div>)}
+            {rows.map(r => <div key={r.id}>{line(`${r.icon} ${r.full}`, formatKip(r.amt), { color:r.tint,borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:5,marginTop:5 })}</div>)}
+            {banks.map(x => <div key={x.b}>{line(`└ ${x.b}`, formatKip(x.amt), { paddingLeft:10,fontSize:12,color:"var(--mute,#6b7280)" })}</div>)}
           </div>
           {needWhy && (<>
             <div style={{ fontSize:13,fontWeight:700,color:"#b91c1c",marginBottom:4 }}>{diff<0?"ຂາດຍ້ອນຫຍັງ?":"ເກີນຍ້ອນຫຍັງ?"} (ຕ້ອງໃສ່)</div>
           </>)}
           <textarea value={notes} onChange={e=>setNotes(e.target.value)} rows={needWhy?2:1} placeholder={needWhy?"ບໍ່ຮູ້ ກໍໃສ່ວ່າ ບໍ່ຮູ້":"ໝາຍເຫດ..."}
-            style={{ width:"100%",padding:10,borderRadius:10,border:`1px solid ${needWhy&&!notes.trim()?"#fca5a5":"#e5e7eb"}`,fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:10 }} />
+            style={{ width:"100%",padding:10,borderRadius:"calc(10px * var(--r,1))",border:`1px solid ${needWhy&&!notes.trim()?"#fca5a5":"var(--line,#e5e7eb)"}`,fontSize:13,boxSizing:"border-box",resize:"none",marginBottom:10 }} />
           {n>0 && (
-            <div style={{ border:"1px solid #e5e7eb",borderRadius:10,padding:12,marginBottom:14 }}>
+            <div style={{ border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(10px * var(--r,1))",padding:12,marginBottom:14 }}>
               <div style={{ fontSize:13,fontWeight:700,marginBottom:6 }}>ເຫຼືອເງິນໄວ້ໃນລິ້ນຊັກເທົ່າໃດ? (₭)</div>
               <input aria-label="left" type="number" inputMode="numeric" value={left} onChange={e=>setLeft(e.target.value)} placeholder="150000" style={{ ...inp,fontSize:18,padding:"10px 12px" }} />
               <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginTop:8,fontSize:14,fontWeight:700 }}>
                 <span style={{ color:left!==""&&!leftOk?"#b91c1c":"#2563eb" }}>{left===""?"🏦 ເອົາອອກ —":leftOk?`🏦 ເອົາອອກ ${formatKip(n-keep)}`:"ຫຼາຍກວ່າເງິນທີ່ນັບໄດ້"}</span>
-                <button onClick={()=>setLeft(String(n))} style={{ padding:"8px 12px",background:"#f3f4f6",border:"none",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer" }}>ບໍ່ເອົາອອກ</button>
+                <button onClick={()=>setLeft(String(n))} style={{ padding:"8px 12px",background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontSize:13,fontWeight:600,cursor:"pointer" }}>ບໍ່ເອົາອອກ</button>
               </div>
               {leftOk&&oddCash(keep,"open")&&keep<n&&<div style={{ fontSize:13,color:"#9a3412",marginTop:6 }}>⚠️ ເຫຼືອ {formatKip(keep)} ຖືກແລ້ວບໍ? ກວດເລກສູນ</div>}
             </div>
@@ -1439,15 +1507,15 @@ function ParkModal({ onConfirm, onCancel }) {
   const [name, setName] = useState("");
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:360,width:"90%" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:24,maxWidth:360,width:"90%" }}>
         <div style={{ fontSize:18,fontWeight:700,marginBottom:4 }}>📋 ພັກໃບສັ່ງ / Park Order</div>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:14 }}>ບັນທຶກໄວ້ ແລະ ສືບຕໍ່ສັ່ງລາຍຄົນຕໍ່ໄປ</div>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ຊື່/ໂຕະ/ໝາຍເຫດ</div>
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:14 }}>ບັນທຶກໄວ້ ແລະ ສືບຕໍ່ສັ່ງລາຍຄົນຕໍ່ໄປ</div>
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊື່/ໂຕະ/ໝາຍເຫດ</div>
         <input value={name} onChange={e=>setName(e.target.value)} autoFocus placeholder="ເຊັ່ນ: ໂຕະ 3, ນ້ອງ A, John..."
-          style={{ width:"100%",padding:"12px 14px",borderRadius:10,border:"1px solid #e5e7eb",fontSize:15,boxSizing:"border-box",marginBottom:14 }} />
+          style={{ width:"100%",padding:"12px 14px",borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:15,boxSizing:"border-box",marginBottom:14 }} />
         <div style={{ display:"flex",gap:8 }}>
-          <button onClick={onCancel} style={{ flex:1,padding:12,background:"#f3f4f6",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
-          <button onClick={()=>onConfirm(name || `ໂຕະ ${Date.now()%100}`)} style={{ flex:2,padding:12,background:"#ea580c",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer" }}>📋 ພັກໄວ້</button>
+          <button onClick={onCancel} style={{ flex:1,padding:12,background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
+          <button onClick={()=>onConfirm(name || `ໂຕະ ${Date.now()%100}`)} style={{ flex:2,padding:12,background:"var(--warn,#ea580c)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>📋 ພັກໄວ້</button>
         </div>
       </div>
     </div>
@@ -1459,6 +1527,8 @@ function ParkModal({ onConfirm, onCancel }) {
 // ============================================================
 function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift, cashier, qrImage, shopInfo, parkedOrders, setParkedOrders, mode, feeCfg, onOpenShift }) {
   const isMobile = mode === "phone";
+  const { look, setLook } = useContext(Look);
+  const plain = look === "classic", pro = look === "pro";
   // In-progress order ("order log") is persisted to localStorage so it survives
   // switching to another tab/module and accidental page refreshes.
   const draft = stor.get("orderDraft", {});
@@ -1627,10 +1697,10 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     <div style={{ display:"grid",gridTemplateColumns:`repeat(${payChoices.length},1fr)`,gap:6,marginBottom:10 }}>
       {payChoices.map(o => (
         <button key={o.id} onClick={()=>setPayment(o.id)} style={{
-          padding:"8px 4px",minHeight:48,borderRadius:8,border:payment===o.id?"2px solid #1a1a2e":"1px solid #e5e7eb",
-          background:payment===o.id?"#1a1a2e":"#fff",color:payment===o.id?"#f4d03f":"#374151",
+          padding:"8px 4px",minHeight:48,borderRadius:"calc(8px * var(--r,1))",border:payment===o.id?"2px solid var(--bar,#1a1a2e)":"1px solid var(--line,#e5e7eb)",
+          background:payment===o.id?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:payment===o.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)",
           fontWeight:payment===o.id?700:500,cursor:"pointer",fontSize:12,lineHeight:1.25
-        }}><div style={{ fontSize:16 }}>{o.icon}</div>{o.lao}</button>
+        }}><div style={{ fontSize:16 }}><Ico n={o.id} e={o.icon} /></div>{o.lao}</button>
       ))}
     </div>
   );
@@ -1638,56 +1708,56 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const payExtra = () => (<>
     {payment==="cash" && (
       <div style={{ marginBottom:10 }}>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ຮັບເງິນ (₭)</div>
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຮັບເງິນ (₭)</div>
         <input type="number" placeholder="ໃສ່ຈຳນວນ" value={received} onChange={e=>setReceived(e.target.value)}
-          style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" }} />
+          style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box" }} />
         <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(70px,1fr))",gap:6,marginTop:6 }}>
           {[["ພໍດີ", total], ...cashChoices(total).map(v => [v.toLocaleString("en-US"), v])].map(([label,v]) => {
             const on = received !== "" && Number(received) === v;
             return (
               <button key={label} onClick={()=>setReceived(String(v))} style={{
-                minHeight:44,padding:"4px 2px",borderRadius:8,border:on?"2px solid #1a1a2e":"1px solid #d1d5db",
-                background:on?"#1a1a2e":"#fff",color:on?"#f4d03f":"#1a1a2e",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"
+                minHeight:44,padding:"4px 2px",borderRadius:"calc(8px * var(--r,1))",border:on?"2px solid var(--bar,#1a1a2e)":"1px solid var(--line2,#d1d5db)",
+                background:on?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:on?"var(--gold,#f4d03f)":"var(--ink,#1a1a2e)",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"
               }}>{label}</button>
             );
           })}
         </div>
-        {received && <div style={{ fontSize:15,marginTop:6,color:"#15803d",fontWeight:700 }}>ທອນ: {formatKip(Math.max(0,change))}</div>}
+        {received && <div style={{ fontSize:15,marginTop:6,color:"var(--ok2,#15803d)",fontWeight:700 }}>ທອນ: {formatKip(Math.max(0,change))}</div>}
       </div>
     )}
     {pay.bank && (
       <div style={{ marginBottom:10 }}>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ເຂົ້າບັນຊີ / Bank</div>
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ເຂົ້າບັນຊີ / Bank</div>
         <div style={{ display:"grid",gridTemplateColumns:`repeat(${BANKS.length},1fr)`,gap:6 }}>
           {BANKS.map(b => (
             <button key={b} onClick={()=>setBank(b)} style={{
-              padding:"9px 4px",borderRadius:8,border:bank===b?"2px solid #2563eb":"1px solid #e5e7eb",
-              background:bank===b?"#dbeafe":"#fff",color:bank===b?"#1d4ed8":"#374151",
+              padding:"9px 4px",borderRadius:"calc(8px * var(--r,1))",border:bank===b?"2px solid #2563eb":"1px solid var(--line,#e5e7eb)",
+              background:bank===b?"#dbeafe":"var(--card,#fff)",color:bank===b?"#1d4ed8":"var(--ink2,#374151)",
               fontWeight:bank===b?700:500,cursor:"pointer",fontSize:13
             }}>🏦 {b}</button>
           ))}
         </div>
         {BANK_QR[bank] && total > 0 && (
-          <button onClick={()=>setShowQR(true)} style={{ width:"100%",minHeight:48,marginTop:6,borderRadius:8,border:"2px solid #2563eb",background:"#fff",color:"#1d4ed8",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>📲 ສະແດງ QR · {formatKip(total)}</button>
+          <button onClick={()=>setShowQR(true)} style={{ width:"100%",minHeight:48,marginTop:6,borderRadius:"calc(8px * var(--r,1))",border:"2px solid #2563eb",background:"var(--card,#fff)",color:"#1d4ed8",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>📲 ສະແດງ QR · {formatKip(total)}</button>
         )}
       </div>
     )}
     {pay.fee && (
-      <div style={{ background:pay.bg,border:`1px solid ${pay.tint}55`,borderRadius:8,padding:10,marginBottom:10,fontSize:12 }}>
+      <div style={{ background:pay.bg,border:`1px solid ${pay.tint}55`,borderRadius:"calc(8px * var(--r,1))",padding:10,marginBottom:10,fontSize:12 }}>
         <div style={{ fontWeight:700,color:pay.tint,marginBottom:5 }}>{pay.icon} {pay.full} — ຄ່າຄອມ {feePct}%</div>
         <div style={{ display:"flex",justifyContent:"space-between",marginBottom:2 }}><span>ລູກຄ້າຈ່າຍ</span><span>{formatKip(total)}</span></div>
         <div style={{ display:"flex",justifyContent:"space-between",marginBottom:4,color:"#b91c1c" }}><span>− ຄ່າຄອມ {feePct}%</span><span>{formatKip(feeAmt)}</span></div>
         <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,borderTop:`1px solid ${pay.tint}55`,paddingTop:4 }}>
           <span>ຮ້ານຈະໄດ້ຮັບ</span><span>{formatKip(payout)}</span>
         </div>
-        <div style={{ marginTop:5,color:"#6b7280" }}>ບໍ່ເຂົ້າເງິນສົດໃນກະ — ຈະໂອນໃຫ້ພາຍຫຼັງ</div>
+        <div style={{ marginTop:5,color:"var(--mute,#6b7280)" }}>ບໍ່ເຂົ້າເງິນສົດໃນກະ — ຈະໂອນໃຫ້ພາຍຫຼັງ</div>
       </div>
     )}
     {pay.free && (
-      <div style={{ background:"#dcfce7",border:"1px solid #86efac",borderRadius:8,padding:10,marginBottom:10,fontSize:12 }}>
+      <div style={{ background:"#dcfce7",border:"1px solid #86efac",borderRadius:"calc(8px * var(--r,1))",padding:10,marginBottom:10,fontSize:12 }}>
         🎁 <b>FOC</b> — ບັນທຶກເປັນ 0 ₭<br/>
         <input value={focReason} onChange={e=>setFocReason(e.target.value)} placeholder="ເຫດຜົນ (ບໍ່ບັງຄັບ)"
-          style={{ width:"100%",padding:"6px 8px",marginTop:6,borderRadius:6,border:"1px solid #86efac",fontSize:12,boxSizing:"border-box" }} />
+          style={{ width:"100%",padding:"6px 8px",marginTop:6,borderRadius:"calc(6px * var(--r,1))",border:"1px solid #86efac",fontSize:12,boxSizing:"border-box" }} />
       </div>
     )}
   </>);
@@ -1696,29 +1766,29 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   // the phone sheet. Like payPicker, plain functions called inline, NOT components.
   const qtyBtn = { width:44,height:44,minWidth:44,borderRadius:"50%",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,lineHeight:1 };
   const cartLines = () => cart.length===0
-    ? <div style={{ textAlign:"center",padding:40,color:"#6b7280" }}><div style={{ fontSize:40 }}>🧺</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີລາຍການ</div></div>
+    ? <div style={{ textAlign:"center",padding:40,color:"var(--mute,#6b7280)" }}><div style={{ fontSize:40 }}><Ico n="cart" e="🧺" s={40} /></div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີລາຍການ</div></div>
     : cart.map(item => {
       const key = cartKey(item);
       const lp = itemPrice(item);
       return (
-        <div key={key} style={{ padding:"6px 0",borderBottom:"1px solid #f3f4f6" }}>
+        <div key={key} style={{ padding:"6px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
           <div style={{ display:"flex",justifyContent:"space-between",gap:8 }}>
-            <div {...editProps(item)} style={{ flex:1,minWidth:0,fontSize:14,fontWeight:600,lineHeight:1.35,overflowWrap:"anywhere",cursor:item.custom?"pointer":"default" }}>{item.emoji} {item.name}{item.custom && " ✏️"}</div>
+            <div {...editProps(item)} style={{ flex:1,minWidth:0,fontSize:14,fontWeight:600,lineHeight:1.35,overflowWrap:"anywhere",cursor:item.custom?"pointer":"default" }}>{plain?`${item.emoji} ${item.name}`:pro&&item.nameLao&&!item.custom?<>{item.nameLao} <span style={{ fontSize:13,fontWeight:500,color:"var(--mute,#6b7280)" }}>{item.name}</span></>:item.name}{item.custom && " ✏️"}</div>
             <div style={{ fontSize:14,fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(lp*item.qty)}</div>
           </div>
           <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",gap:8 }}>
             <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
-              {item.custom && item.nameLao && <div style={{ fontSize:12,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
-              <div style={{ fontSize:12,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
-              {item.sweetness && <div style={{ fontSize:12,color:"#15803d" }}>{sweetLabel(item.sweetness)}</div>}
+              {item.custom && item.nameLao && <div style={{ fontSize:12,color:"var(--mute,#6b7280)",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
+              <div style={{ fontSize:12,color:"var(--price,#7c3aed)",fontWeight:600 }}>{formatKip(lp)}</div>
+              {item.sweetness && <div style={{ fontSize:12,color:"var(--ok2,#15803d)" }}>{sweetLabel(item.sweetness)}</div>}
               {(item.addons || []).map(a => (
-                <div key={a.id} style={{ fontSize:12,color:"#7c3aed" }}>+ {a.nameLao} <span style={{ color:"#6b7280" }}>({formatKip(a.price)})</span></div>
+                <div key={a.id} style={{ fontSize:12,color:"var(--price,#7c3aed)" }}>+ {a.nameLao} <span style={{ color:"var(--mute,#6b7280)" }}>({formatKip(a.price)})</span></div>
               ))}
             </div>
             <div style={{ display:"flex",alignItems:"center",gap:4 }}>
-              <button aria-label="ຫຼຸດ / less" onClick={()=>updateQty(key,-1)} style={{ ...qtyBtn,border:"1px solid #d1d5db",background:"#f9fafb",color:"#1a1a2e" }}>−</button>
+              <button aria-label="ຫຼຸດ / less" onClick={()=>updateQty(key,-1)} style={{ ...qtyBtn,border:"1px solid var(--line2,#d1d5db)",background:"var(--softer,#f9fafb)",color:"var(--ink,#1a1a2e)" }}>−</button>
               <span style={{ fontSize:16,fontWeight:700,minWidth:26,textAlign:"center" }}>{item.qty}</span>
-              <button aria-label="ເພີ່ມ / more" onClick={()=>updateQty(key,1)} style={{ ...qtyBtn,border:"none",background:"#1a1a2e",color:"#f4d03f" }}>+</button>
+              <button aria-label="ເພີ່ມ / more" onClick={()=>updateQty(key,1)} style={{ ...qtyBtn,border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)" }}>+</button>
             </div>
           </div>
         </div>
@@ -1729,37 +1799,37 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const extrasOpen = showExtras || discount > 0 || note !== "";
   const cartFooter = () => (<>
     {cart.length>0 && !showCheckout && (
-      <div style={{ padding:"10px 14px",borderTop:"1px solid #f3f4f6" }}>
+      <div style={{ padding:"10px 14px",borderTop:"1px solid var(--soft,#f3f4f6)" }}>
         <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
-          <span style={{ color:"#6b7280",fontSize:14 }}>ລວມ</span>
+          <span style={{ color:"var(--mute,#6b7280)",fontSize:14 }}>ລວມ</span>
           <span style={{ fontWeight:700,fontSize:16 }}>{formatKip(subtotal)}</span>
         </div>
-        <button onClick={()=>setShowCheckout(true)} style={{ width:"100%",padding:13,background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer" }}>ຊຳລະ →</button>
+        <button onClick={()=>setShowCheckout(true)} style={{ width:"100%",padding:13,minHeight:pro?64:undefined,background:"var(--cta,#f4d03f)",color:"var(--cta-ink,#1a1a2e)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:pro?20:15,cursor:"pointer" }}>{pro?`ຊຳລະ ${formatKip(subtotal)}`:"ຊຳລະ →"}</button>
         <div style={{ display:"flex",gap:6,marginTop:6 }}>
-          <button onClick={()=>setShowParkModal(true)} style={{ flex:1,padding:8,background:"#ea580c",color:"#fff",border:"none",borderRadius:8,fontWeight:600,fontSize:12,cursor:"pointer" }}>📋 ພັກໄວ້</button>
-          <button onClick={clearWithUndo} style={{ flex:1,padding:8,background:"transparent",color:"#dc2626",border:"1px solid #fee2e2",borderRadius:8,fontSize:12,cursor:"pointer" }}>✕ ລ້າງ</button>
+          <button onClick={()=>setShowParkModal(true)} style={{ flex:1,padding:8,background:"var(--warn,#ea580c)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,fontSize:12,minHeight:plain?undefined:44,cursor:"pointer" }}><Lab n="park" t="📋 ພັກໄວ້" /></button>
+          <button onClick={clearWithUndo} style={{ flex:1,padding:8,background:"transparent",color:"var(--bad,#dc2626)",border:"1px solid #fee2e2",borderRadius:"calc(8px * var(--r,1))",fontSize:12,minHeight:plain?undefined:44,cursor:"pointer" }}><Lab n="trash" t="✕ ລ້າງ" /></button>
         </div>
       </div>
     )}
     {showCheckout && (
-      <div style={{ padding:"12px 14px 8px",borderTop:"2px solid #1a1a2e",background:"#f9f6f0",overflowY:"auto",flexShrink:0,maxHeight:isMobile?"65vh":"72%" }}>
+      <div style={{ padding:"12px 14px 8px",borderTop:"2px solid var(--bar,#1a1a2e)",background:"var(--panel,#f9f6f0)",overflowY:"auto",flexShrink:0,maxHeight:isMobile?"65vh":"72%" }}>
         {payPicker()}
         {payExtra()}
         {extrasOpen ? (<>
           <input type="number" placeholder="ສ່ວນຫຼຸດ (₭)" value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}
-            style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,marginBottom:6,boxSizing:"border-box" }} />
+            style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,marginBottom:6,boxSizing:"border-box" }} />
           <input placeholder="ໝາຍເຫດ..." value={note} onChange={e=>setNote(e.target.value)}
-            style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,marginBottom:8,boxSizing:"border-box" }} />
+            style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,marginBottom:8,boxSizing:"border-box" }} />
         </>) : (
-          <button onClick={()=>setShowExtras(true)} style={{ width:"100%",minHeight:44,padding:8,background:"transparent",color:"#374151",border:"1px dashed #9ca3af",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,fontFamily:"inherit" }}>＋ ສ່ວນຫຼຸດ / ໝາຍເຫດ</button>
+          <button onClick={()=>setShowExtras(true)} style={{ width:"100%",minHeight:44,padding:8,background:"transparent",color:"var(--ink2,#374151)",border:"1px dashed var(--faint,#9ca3af)",borderRadius:"calc(8px * var(--r,1))",fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,fontFamily:"inherit" }}>＋ ສ່ວນຫຼຸດ / ໝາຍເຫດ</button>
         )}
         <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:18,marginBottom:8 }}>
           <span>ທັງໝົດ</span>
-          <span style={{ color:pay.free?"#16a34a":"#7c3aed" }}>{pay.free?"FOC ★":formatKip(total)}</span>
+          <span style={{ color:pay.free?"var(--ok,#16a34a)":"var(--price,#7c3aed)" }}>{pay.free?"FOC ★":formatKip(total)}</span>
         </div>
         {/* The button names the method: transfer is pre-selected, so a cash sale must be easy to spot. */}
         <button onClick={checkout} disabled={cashShort}
-          style={{ width:"100%",padding:13,background:"#15803d",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort?0.5:1 }}>
+          style={{ width:"100%",padding:13,background:"var(--ok2,#15803d)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort?0.5:1 }}>
           {pay.free?"🎁 ຢືນຢັນ FOC":`✅ ຢືນຢັນ · ${pay.icon} ${pay.lao}${pay.bank?` ${bank}`:""}`}
         </button>
         <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",minHeight:40,padding:8,background:"transparent",color:"#4b5563",border:"none",fontSize:13,cursor:"pointer" }}>← ກັບໄປ</button>
@@ -1828,25 +1898,29 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   };
 
   if (!currentShift) return (
-    <div style={{ display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:"#f0ece4",fontFamily:"'Noto Sans Lao',sans-serif",flexDirection:"column",gap:12 }}>
+    <div style={{ display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:"var(--page,#f0ece4)",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",flexDirection:"column",gap:12 }}>
       <div style={{ fontSize:60 }}>🌅</div>
       <div style={{ fontSize:18,fontWeight:700 }}>ກະຍັງບໍ່ໄດ້ເປີດ</div>
-      <button onClick={onOpenShift} style={{ padding:"16px 40px",marginTop:6,background:"#16a34a",color:"#fff",border:"none",borderRadius:12,fontWeight:700,fontSize:18,cursor:"pointer",fontFamily:"inherit" }}>🌅 ເປີດກະ</button>
+      <button onClick={onOpenShift} style={{ padding:"16px 40px",marginTop:6,background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(12px * var(--r,1))",fontWeight:700,fontSize:18,cursor:"pointer",fontFamily:"inherit" }}>🌅 ເປີດກະ</button>
     </div>
   );
 
   // Beside the search box on a tablet, where the category chips need the width below.
   const sizeControls = (
     <>
+          <div role="group" aria-label="look" style={{ display:"flex",alignItems:"center",gap:6,paddingLeft:8 }}>
+            <span style={{ fontSize:13,color:"#e5e7eb",whiteSpace:"nowrap" }}>ຮູບແບບ</span>
+            {LOOKS.map(l => <button key={l.id} onClick={()=>setLook(l.id)} aria-pressed={look===l.id} style={{ height:44,padding:"0 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",fontSize:14,fontWeight:700,border:look===l.id?"2px solid #fff":"2px solid transparent",background:l.bg,color:l.fg }}>{l.label}</button>)}
+          </div>
           {/* Menu text size: A−/A＋ (independent of the card/photo size below) */}
           <div style={{ display:"flex",alignItems:"center",gap:8,paddingLeft:8 }}>
             <span style={{ fontSize:13,color:"#e5e7eb",whiteSpace:"nowrap" }}>ໂຕໜັງສື</span>
             <button onClick={()=>setTxt(txtIdx-1)} disabled={txtIdx<=0} title="ໂຕໜັງສືນ້ອຍລົງ / smaller text" style={{
-              width:44,height:44,borderRadius:8,border:"none",cursor:txtIdx<=0?"default":"pointer",
+              width:44,height:44,borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:txtIdx<=0?"default":"pointer",
               background:txtIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:12,fontWeight:700,lineHeight:1,padding:0
             }}>A−</button>
             <button onClick={()=>setTxt(txtIdx+1)} disabled={txtIdx>=TEXT_SCALES.length-1} title="ໂຕໜັງສືໃຫຍ່ຂຶ້ນ / bigger text" style={{
-              width:44,height:44,borderRadius:8,border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
+              width:44,height:44,borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:txtIdx>=TEXT_SCALES.length-1?"default":"pointer",
               background:txtIdx>=TEXT_SCALES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:15,fontWeight:700,lineHeight:1,padding:0
             }}>A＋</button>
           </div>
@@ -1854,118 +1928,149 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
           <div style={{ display:"flex",alignItems:"center",gap:8,paddingLeft:8 }}>
             <span style={{ fontSize:13,color:"#e5e7eb",whiteSpace:"nowrap" }}>ຂະໜາດ</span>
             <button onClick={()=>setIdx(sizeIdx-1)} disabled={sizeIdx<=0} title="ນ້ອຍລົງ / smaller" style={{
-              width:44,height:44,borderRadius:8,border:"none",cursor:sizeIdx<=0?"default":"pointer",
+              width:44,height:44,borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:sizeIdx<=0?"default":"pointer",
               background:sizeIdx<=0?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
             }}>−</button>
             <button onClick={()=>setIdx(sizeIdx+1)} disabled={sizeIdx>=MENU_SIZES.length-1} title="ໃຫຍ່ຂຶ້ນ / larger" style={{
-              width:44,height:44,borderRadius:8,border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
+              width:44,height:44,borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:sizeIdx>=MENU_SIZES.length-1?"default":"pointer",
               background:sizeIdx>=MENU_SIZES.length-1?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.15)",color:"#fff",fontSize:18,fontWeight:700,lineHeight:1,padding:0
             }}>＋</button>
           </div>
     </>
   );
 
+  const rail = pro && !isMobile && groups.length > 1;
+  const grid = (
+        <div className="grid-responsive products" style={{ gap:pro?8:10,padding:pro?10:14,flex:1,...(pro?{ gridAutoRows:"max-content" }:null),...(rail?{ minHeight:0,overflowY:"auto" }:null),display:"grid",alignContent:"start",gridTemplateColumns:`repeat(auto-fill,minmax(${pro?Math.round(cardMin*1.14):cardMin}px,1fr))` }}>
+          {filtered.map(item => {
+            const hasAddons = ADDON_CATEGORIES.includes(item.cat) && addons.length > 0;
+            if (look==="pro") { const n = cart.reduce((t,c)=>t+(c.id===item.id?c.qty:0),0), ph = Math.round(56*cardMin/148); return (
+              <button key={item.id} onClick={()=>onMenuClick(item)} className="ppb-tile" style={{ "--g":GROUP_TINT[groupOf(item)]||"#6C7A89",minHeight:ph+12 }}>
+                {item.image ? <img src={item.image} alt="" style={{ width:ph,height:ph }} /> : <span className="ph" style={{ width:ph,height:ph,fontSize:Math.round(ph*0.5) }}>{item.emoji}</span>}
+                <span className="tx">
+                  <b style={{ fontSize:fs(14) }}>{item.nameLao||item.name}</b>
+                  {item.nameLao && <small style={{ fontSize:fs(12) }}>{item.name}</small>}
+                  <i style={{ fontSize:fs(15) }}>{formatKip(item.price)}</i>
+                </span>
+                {n>0 && <span className="n" aria-label={`${n} ໃນລາຍການ`}>{n}</span>}
+              </button>
+            ); }
+            if (look==="french") return (
+              <button key={item.id} onClick={()=>onMenuClick(item)} className="ppb-etal">
+                {item.image ? <img src={item.image} alt="" style={{ height:imgH+10 }} /> : <span className="ph" style={{ height:imgH+10,fontSize:Math.round(imgH*0.48) }}>{item.emoji}</span>}
+                <span className="tag" style={{ fontSize:fs(14) }}>{formatKip(item.price)}</span>
+                <span className="en" style={{ fontSize:fs(15) }}>{item.name}</span>
+                <span className="la" style={{ fontSize:fs(13) }}>{item.nameLao}</span>
+              </button>
+            );
+            return (
+              <button key={item.id} onClick={()=>onMenuClick(item)} style={{
+                background:"var(--card,#fff)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(12px * var(--r,1))",padding:0,
+                cursor:"pointer",textAlign:"center",position:"relative",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",
+                overflow:"hidden",display:"flex",flexDirection:"column"
+              }}>
+                {item.popular && <span style={{ position:"absolute",top:6,right:6,background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",fontSize:9,fontWeight:700,padding:"2px 5px",borderRadius:"calc(4px * var(--r,1))",zIndex:1 }}>🔥</span>}
+                {hasAddons && <span style={{ position:"absolute",top:6,left:6,background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",fontSize:9,fontWeight:700,padding:"2px 5px",borderRadius:"calc(4px * var(--r,1))",zIndex:1 }}>✨</span>}
+                {item.image
+                  ? <img src={item.image} alt={item.name} style={{ width:"100%",height:imgH,objectFit:"cover",display:"block",flexShrink:0 }} />
+                  : <div style={{ width:"100%",height:imgH,display:"flex",alignItems:"center",justifyContent:"center",background:"var(--softer,#f9fafb)",fontSize:Math.round(imgH*0.48),flexShrink:0 }}>{item.emoji}</div>}
+                <div style={{ padding:"8px 8px 10px",display:"flex",flexDirection:"column",gap:2 }}>
+                  <div style={{ fontSize:fs(12),fontWeight:600,color:"var(--ink,#1a1a2e)",lineHeight:1.3 }}>{item.name}</div>
+                  <div style={{ fontSize:fs(11),color:"var(--mute,#6b7280)" }}>{item.nameLao}</div>
+                  <div style={{ fontSize:fs(13),fontWeight:700,color:"var(--price,#7c3aed)",marginTop:2 }}>{formatKip(item.price)}</div>
+                </div>
+              </button>
+            );
+          })}
+          {filtered.length===0 && <div style={{ gridColumn:"1/-1",textAlign:"center",padding:40,color:"var(--faint,#9ca3af)" }}>ບໍ່ພົບເມນູ</div>}
+        </div>
+  );
+
   return (
-    <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",background:"#f0ece4",overflow:"hidden" }}>
-      <div style={{ flex:1,minWidth:0,display:"flex",flexDirection:"column",overflowY:"auto" }}>
+    <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"var(--font,'Noto Sans Lao','Segoe UI',sans-serif)",background:"var(--page,#f0ece4)",overflow:"hidden" }}>
+      <div style={{ flex:1,minWidth:0,display:"flex",flexDirection:"column",overflowY:rail?"hidden":"auto" }}>
         <div style={{ padding:"10px 10px 8px",background:channel.bar,display:"flex",gap:8,alignItems:"center",flexWrap:mode==="desktop"?"nowrap":"wrap",flexShrink:0 }}>
-          <div role="tablist" style={{ display:"flex",boxSizing:"border-box",width:mode==="desktop"?"auto":"100%",background:"rgba(0,0,0,0.3)",borderRadius:12,padding:3,gap:3,flexShrink:0 }}>
+          <div role="tablist" style={{ display:"flex",boxSizing:"border-box",width:mode==="desktop"?"auto":"100%",background:"rgba(0,0,0,0.3)",borderRadius:"calc(12px * var(--r,1))",padding:3,gap:3,flexShrink:0 }}>
             {CHANNELS.map(c => { const on = c.id===channel.id; return (
               <button key={c.id} role="tab" aria-selected={on} onClick={()=>pickChannel(c)} style={{
-                flex:mode==="desktop"?"none":1,minHeight:44,padding:"0 12px",borderRadius:10,border:"none",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",
-                background:on?c.on:"transparent",color:on?"#1a1a2e":"#f3f4f6",fontWeight:700,fontSize:14
-              }}>{c.label}</button>
+                flex:mode==="desktop"?"none":1,minHeight:44,padding:"0 12px",borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",
+                background:on?c.on:"transparent",color:on?"var(--ink,#1a1a2e)":"#f3f4f6",fontWeight:700,fontSize:14
+              }}><Lab n={c.id==="shop"?"store":c.id==="panda"?"foodpanda":"eget"} t={c.label} /></button>
             ); })}
           </div>
-          <input placeholder="🔍 ຄົ້ນຫາ..." value={search} onChange={e=>setSearch(e.target.value)}
-            style={{ flex:1,minWidth:0,height:48,padding:"0 14px",borderRadius:10,border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:14,outline:"none" }} />
+          <input placeholder={plain?"🔍 ຄົ້ນຫາ...":"ຄົ້ນຫາ..."} value={search} onChange={e=>setSearch(e.target.value)}
+            style={{ flex:1,minWidth:0,height:48,padding:"0 14px",borderRadius:"calc(10px * var(--r,1))",border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:14,outline:"none" }} />
           {isMobile && (
-            <button onClick={()=>setShowCartMobile(true)} style={{
-              padding:"0 14px",minHeight:48,borderRadius:10,border:"none",cursor:"pointer",
-              background: cart.length>0 ? "#f4d03f" : "rgba(255,255,255,0.12)",
-              color: cart.length>0 ? "#1a1a2e" : "#fff",fontWeight:700,fontSize:13,position:"relative",whiteSpace:"nowrap"
+            <button aria-label="cart" onClick={()=>setShowCartMobile(true)} style={{
+              padding:"0 14px",minHeight:48,borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",
+              background: cart.length>0 ? "var(--hi,#f4d03f)" : "rgba(255,255,255,0.12)",
+              color: cart.length>0 ? "var(--ink,#1a1a2e)" : "#fff",fontWeight:700,fontSize:13,position:"relative",whiteSpace:"nowrap"
             }}>
-              🛒 {cart.reduce((s,c)=>s+c.qty,0)}
+              <Ico n="cart" e="🛒" /> {cart.reduce((s,c)=>s+c.qty,0)}
               {cart.length > 0 && (
-                <span style={{ position:"absolute",top:-4,right:-4,background:"#dc2626",color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center" }}>
+                <span style={{ position:"absolute",top:-4,right:-4,background:"var(--bad,#dc2626)",color:"#fff",borderRadius:"50%",width:18,height:18,fontSize:10,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center" }}>
                   {cart.length}
                 </span>
               )}
             </button>
           )}
           <button onClick={()=>setShowParkedList(true)} style={{
-            padding:"0 14px",minHeight:48,borderRadius:10,border:"none",cursor:"pointer",
-            background: parkedOrders.length>0 ? "#ea580c" : "rgba(255,255,255,0.12)",
+            padding:"0 14px",minHeight:48,borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",
+            background: parkedOrders.length>0 ? "var(--warn,#ea580c)" : "rgba(255,255,255,0.12)",
             color:"#fff",fontWeight:700,fontSize:13,position:"relative",whiteSpace:"nowrap"
           }}>
-            📋 ພັກໄວ້
+            <Lab n="park" t="📋 ພັກໄວ້" />
             {parkedOrders.length > 0 && (
-              <span style={{ position:"absolute",top:-4,right:-4,background:"#fff",color:"#ea580c",borderRadius:"50%",width:20,height:20,fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center" }}>
+              <span style={{ position:"absolute",top:-4,right:-4,background:"var(--card,#fff)",color:"var(--warn,#ea580c)",borderRadius:"50%",width:20,height:20,fontSize:11,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center" }}>
                 {parkedOrders.length}
               </span>
             )}
           </button>
-          <button onClick={()=>setShowSizes(v=>!v)} aria-expanded={showSizes} title="ຂະໜາດ / size" style={{ width:48,height:48,flexShrink:0,borderRadius:10,border:"none",cursor:"pointer",background:showSizes?"rgba(255,255,255,0.35)":"rgba(255,255,255,0.12)",color:"#fff",fontWeight:700,fontSize:15 }}>Aa</button>
+          <button onClick={()=>setShowSizes(v=>!v)} aria-expanded={showSizes} title="ຂະໜາດ / size" style={{ width:48,height:48,flexShrink:0,borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",background:showSizes?"rgba(255,255,255,0.35)":"rgba(255,255,255,0.12)",color:"#fff",fontWeight:700,fontSize:15 }}>Aa</button>
         </div>
         {showSizes && <div style={{ display:"flex",gap:10,padding:"0 10px 8px",background:channel.bar,justifyContent:"flex-end",flexWrap:"wrap",flexShrink:0 }}>{sizeControls}</div>}
         {parkedName && (
           <div style={{ padding:"8px 14px",background:"#fed7aa",fontSize:13,color:"#9a3412",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center" }}>
             <span>📋 ກຳລັງແກ້ໄຂ: <b>{parkedName}</b></span>
-            <button onClick={clearWithUndo} style={{ padding:"4px 10px",background:"#fff",color:"#9a3412",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ຍົກເລີກ</button>
+            <button onClick={clearWithUndo} style={{ padding:"4px 10px",background:"var(--card,#fff)",color:"#9a3412",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>ຍົກເລີກ</button>
           </div>
         )}
-        <div style={{ display:"flex",scrollbarWidth:"none",background:channel.bar,padding:"0 10px 8px",gap:6,overflowX:"auto",flexShrink:0,alignItems:"center" }}>
+        <div className="ppb-cats" style={{ display:"flex",scrollbarWidth:"none",background:channel.bar,padding:"0 10px 8px",gap:6,overflowX:"auto",flexShrink:0,alignItems:"center" }}>
           {[...(popularCount > 0 && !channel.cats ? [{ id:"__popular__",label:"🔥 ຂາຍດີ" }] : []), ...tabs.filter(c => showMore || !MORE_CATS.includes(c.id))].map(c => { const on = cat===c.id; return (
-            <button key={c.id} ref={c.id===MORE_CATS[MORE_CATS.length-1] ? moreEnd : undefined} onClick={()=>pickCat(c.id)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",
-              background:on?channel.on:"rgba(255,255,255,0.14)",color:on?"#1a1a2e":"#f3f4f6",fontWeight:on?700:600 }}>{c.label}</button>
+            <button key={c.id} ref={c.id===MORE_CATS[MORE_CATS.length-1] ? moreEnd : undefined} onClick={()=>pickCat(c.id)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:"calc(22px * var(--r,1))",cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",
+              background:on?channel.on:"rgba(255,255,255,0.14)",color:on?"var(--ink,#1a1a2e)":"#f3f4f6",fontWeight:on?700:600 }}><Lab n={TAB_ICON[c.id]} t={c.label} /></button>
           ); })}
-          {!channel.cats && tabs.some(c => MORE_CATS.includes(c.id)) && !showMore && <button aria-expanded="false" onClick={()=>setShowMore(true)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",background:"rgba(255,255,255,0.14)",color:"#f3f4f6",fontWeight:600 }}>⋯ ເພີ່ມເຕີມ</button>}
-          {!channel.cats && <button onClick={()=>setCustomItem("new")} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:22,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"1px dashed #f4d03f",background:"transparent",color:"#f4d03f",fontWeight:700 }}>＋ ສັ່ງພິເສດ</button>}
+          {!channel.cats && tabs.some(c => MORE_CATS.includes(c.id)) && !showMore && <button aria-expanded="false" onClick={()=>setShowMore(true)} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:"calc(22px * var(--r,1))",cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"none",background:"rgba(255,255,255,0.14)",color:"#f3f4f6",fontWeight:600 }}><Lab n="more" t="⋯ ເພີ່ມເຕີມ" /></button>}
+          {!channel.cats && <button onClick={()=>setCustomItem("new")} style={{ padding:"0 14px",minHeight:44,flexShrink:0,borderRadius:"calc(22px * var(--r,1))",cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",border:"1px dashed var(--hi,#f4d03f)",background:"transparent",color:"var(--gold,#f4d03f)",fontWeight:700 }}><Lab n="plus" t="＋ ສັ່ງພິເສດ" /></button>}
         </div>
-        {groups.length > 1 && (
-          <div style={{ display:"flex",scrollbarWidth:"none",overflowX:"auto",gap:5,padding:"6px 10px",background:"#fff",borderBottom:"1px solid #e5e7eb",flexShrink:0,position:"sticky",top:0,zIndex:2 }}>
+        {look==="french" && <div className="ppb-awning" aria-hidden="true" style={{ "--aw":channel.bar }} />}
+        {groups.length > 1 && !rail && (
+          <div style={{ display:"flex",scrollbarWidth:"none",overflowX:"auto",gap:5,padding:"6px 10px",background:"var(--card,#fff)",borderBottom:"1px solid var(--line,#e5e7eb)",flexShrink:0,position:"sticky",top:0,zIndex:2 }}>
             {[{ id:"all",label:"ທັງໝົດ" }, ...groups].map(g => (
               <button key={g.id} onClick={()=>setGroup(g.id)} style={{
-                padding:"0 8px",minHeight:44,flexShrink:0,borderRadius:10,cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",
-                border:activeGroup===g.id?"1px solid #1a1a2e":"1px solid #e5e7eb",
-                background:activeGroup===g.id?"#1a1a2e":"#f9fafb",
-                color:activeGroup===g.id?"#f4d03f":"#1a1a2e",fontWeight:activeGroup===g.id?700:600
-              }}>{g.label}</button>
+                padding:"0 8px",minHeight:44,flexShrink:0,borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:14,whiteSpace:"nowrap",fontFamily:"inherit",
+                border:activeGroup===g.id?"1px solid var(--bar,#1a1a2e)":"1px solid var(--line,#e5e7eb)",
+                background:activeGroup===g.id?"var(--bar,#1a1a2e)":"var(--softer,#f9fafb)",
+                color:activeGroup===g.id?"var(--gold,#f4d03f)":"var(--ink,#1a1a2e)",fontWeight:activeGroup===g.id?700:600
+              }}><Lab n={g.id==="all"?null:GROUP_ICON[g.id]} t={g.label} /></button>
             ))}
           </div>
         )}
-        <div className="grid-responsive products" style={{ gap:10,padding:14,flex:1,display:"grid",alignContent:"start",gridTemplateColumns:`repeat(auto-fill,minmax(${cardMin}px,1fr))` }}>
-          {filtered.map(item => {
-            const hasAddons = ADDON_CATEGORIES.includes(item.cat) && addons.length > 0;
-            return (
-              <button key={item.id} onClick={()=>onMenuClick(item)} style={{
-                background:"#fff",border:"1px solid #e5e7eb",borderRadius:12,padding:0,
-                cursor:"pointer",textAlign:"center",position:"relative",boxShadow:"0 1px 4px rgba(0,0,0,0.06)",
-                overflow:"hidden",display:"flex",flexDirection:"column"
-              }}>
-                {item.popular && <span style={{ position:"absolute",top:6,right:6,background:"#f4d03f",color:"#1a1a2e",fontSize:9,fontWeight:700,padding:"2px 5px",borderRadius:4,zIndex:1 }}>🔥</span>}
-                {hasAddons && <span style={{ position:"absolute",top:6,left:6,background:"#ede9fe",color:"#7c3aed",fontSize:9,fontWeight:700,padding:"2px 5px",borderRadius:4,zIndex:1 }}>✨</span>}
-                {item.image
-                  ? <img src={item.image} alt={item.name} style={{ width:"100%",height:imgH,objectFit:"cover",display:"block",flexShrink:0 }} />
-                  : <div style={{ width:"100%",height:imgH,display:"flex",alignItems:"center",justifyContent:"center",background:"#f9fafb",fontSize:Math.round(imgH*0.48),flexShrink:0 }}>{item.emoji}</div>}
-                <div style={{ padding:"8px 8px 10px",display:"flex",flexDirection:"column",gap:2 }}>
-                  <div style={{ fontSize:fs(12),fontWeight:600,color:"#1a1a2e",lineHeight:1.3 }}>{item.name}</div>
-                  <div style={{ fontSize:fs(11),color:"#6b7280" }}>{item.nameLao}</div>
-                  <div style={{ fontSize:fs(13),fontWeight:700,color:"#7c3aed",marginTop:2 }}>{formatKip(item.price)}</div>
-                </div>
-              </button>
-            );
-          })}
-          {filtered.length===0 && <div style={{ gridColumn:"1/-1",textAlign:"center",padding:40,color:"#9ca3af" }}>ບໍ່ພົບເມນູ</div>}
-        </div>
+        {/* Pro look, tablet and up: every product type stays on screen beside the menu */}
+        {rail ? <div style={{ display:"flex",flex:1,minHeight:0 }}>
+          <div className="ppb-rail">{[{ id:"all",label:"ທັງໝົດ" }, ...groups].map(g => (
+            <button key={g.id} onClick={()=>setGroup(g.id)} aria-pressed={activeGroup===g.id} style={{ "--g":GROUP_TINT[g.id]||"#6C7A89" }}><Ico n={g.id==="all"?"all":GROUP_ICON[g.id]} s={22} /><span>{noEmoji(g.label)}</span></button>
+          ))}</div>
+          {grid}
+        </div> : grid}
       </div>
 
       {/* cart - hidden on mobile, shown as sidebar on desktop/tablet */}
       {!isMobile && (
-      <div className="cart-sidebar" style={{ width:340,background:"#fff",display:"flex",flexDirection:"column",borderLeft:"1px solid #e5e7eb" }}>
-        <div style={{ padding:"14px 20px",background:"#1a1a2e",color:"#f4d03f" }}>
-          <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:8,background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"#1a1a2e",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
-          <div style={{ fontSize:12,color:"#9ca3af",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
+      <div className="cart-sidebar" style={{ width:340,background:"var(--card,#fff)",display:"flex",flexDirection:"column",borderLeft:"1px solid var(--line,#e5e7eb)" }}>
+        <div style={{ padding:"14px 20px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)" }}>
+          <div style={{ fontSize:16,fontWeight:700 }}><Lab n="cart" t="🛒 ລາຍການ" />{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:"calc(8px * var(--r,1))",background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"var(--ink,#1a1a2e)",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
+          <div style={{ fontSize:12,color:"var(--nav,#9ca3af)",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
         </div>
         <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:"6px 14px" }}>{cartLines()}</div>
         {cartFooter()}
@@ -1975,13 +2080,13 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       {/* Mobile cart modal */}
       {isMobile && showCartMobile && (
         <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",display:"flex",alignItems:"flex-end",zIndex:1000 }}>
-          <div onClick={e=>e.stopPropagation()} style={{ width:"100%",maxHeight:"85vh",background:"#fff",borderRadius:"16px 16px 0 0",display:"flex",flexDirection:"column",animation:"slideUp 0.3s ease" }}>
-            <div style={{ padding:"14px 20px",background:"#1a1a2e",color:"#f4d03f",display:"flex",justifyContent:"space-between",alignItems:"center" }}>
+          <div onClick={e=>e.stopPropagation()} style={{ width:"100%",maxHeight:"85vh",background:"var(--card,#fff)",borderRadius:"16px 16px 0 0",display:"flex",flexDirection:"column",animation:"slideUp 0.3s ease" }}>
+            <div style={{ padding:"14px 20px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",display:"flex",justifyContent:"space-between",alignItems:"center" }}>
               <div>
-                <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:8,background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"#1a1a2e",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
-                <div style={{ fontSize:12,color:"#9ca3af",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
+                <div style={{ fontSize:16,fontWeight:700 }}><Lab n="cart" t="🛒 ລາຍການ" />{cart.some(i=>APP_PAY[i.cat]) && <span style={{ marginLeft:8,padding:"2px 8px",borderRadius:"calc(8px * var(--r,1))",background:channelOf(cart.find(i=>APP_PAY[i.cat]).cat).on,color:"var(--ink,#1a1a2e)",fontSize:12,fontWeight:700 }}>{channelOf(cart.find(i=>APP_PAY[i.cat]).cat).label}</span>}</div>
+                <div style={{ fontSize:12,color:"var(--nav,#9ca3af)",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
               </div>
-              <button onClick={()=>setShowCartMobile(false)} style={{ width:32,height:32,borderRadius:8,border:"none",background:"rgba(255,255,255,0.2)",color:"#fff",cursor:"pointer",fontSize:18 }}>✕</button>
+              <button onClick={()=>setShowCartMobile(false)} style={{ width:32,height:32,borderRadius:"calc(8px * var(--r,1))",border:"none",background:"rgba(255,255,255,0.2)",color:"#fff",cursor:"pointer",fontSize:18 }}>✕</button>
             </div>
             <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:"6px 14px" }}>{cartLines()}</div>
             {cartFooter()}
@@ -1992,32 +2097,32 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       {/* Parked orders list overlay */}
       {showParkedList && (
         <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:998 }} onClick={()=>setShowParkedList(false)}>
-          <div onClick={e=>e.stopPropagation()} style={{ background:"#fff",borderRadius:16,maxWidth:480,width:"90%",maxHeight:"80vh",display:"flex",flexDirection:"column" }}>
-            <div style={{ padding:"18px 20px",borderBottom:"1px solid #f3f4f6",display:"flex",justifyContent:"space-between",alignItems:"center" }}>
+          <div onClick={e=>e.stopPropagation()} style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",maxWidth:480,width:"90%",maxHeight:"80vh",display:"flex",flexDirection:"column" }}>
+            <div style={{ padding:"18px 20px",borderBottom:"1px solid var(--soft,#f3f4f6)",display:"flex",justifyContent:"space-between",alignItems:"center" }}>
               <div>
                 <div style={{ fontSize:17,fontWeight:700 }}>📋 ໃບສັ່ງທີ່ພັກໄວ້</div>
-                <div style={{ fontSize:12,color:"#6b7280" }}>{parkedOrders.length} ໃບ — ກົດເພື່ອສືບຕໍ່</div>
+                <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{parkedOrders.length} ໃບ — ກົດເພື່ອສືບຕໍ່</div>
               </div>
-              <button onClick={()=>setShowParkedList(false)} style={{ width:32,height:32,borderRadius:8,border:"none",background:"#f3f4f6",cursor:"pointer" }}>✕</button>
+              <button onClick={()=>setShowParkedList(false)} style={{ width:32,height:32,borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--soft,#f3f4f6)",cursor:"pointer" }}>✕</button>
             </div>
             <div style={{ flex:1,overflowY:"auto",padding:"10px 14px" }}>
               {parkedOrders.length === 0
-                ? <div style={{ textAlign:"center",padding:40,color:"#9ca3af" }}><div style={{ fontSize:40 }}>📋</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີໃບສັ່ງທີ່ພັກໄວ້</div></div>
+                ? <div style={{ textAlign:"center",padding:40,color:"var(--faint,#9ca3af)" }}><div style={{ fontSize:40 }}>📋</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີໃບສັ່ງທີ່ພັກໄວ້</div></div>
                 : parkedOrders.map(p => {
                   const ptotal = p.items.reduce((s,i) => s + itemPrice(i) * i.qty, 0) - (p.discount||0);
                   return (
-                    <div key={p.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderBottom:"1px solid #f3f4f6",borderRadius:8,background:"#fff7ed",marginBottom:6,border:"1px solid #fed7aa" }}>
+                    <div key={p.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 12px",borderBottom:"1px solid var(--soft,#f3f4f6)",borderRadius:"calc(8px * var(--r,1))",background:"#fff7ed",marginBottom:6,border:"1px solid #fed7aa" }}>
                       <div style={{ fontSize:24 }}>📋</div>
                       <div style={{ flex:1 }}>
                         <div style={{ fontSize:14,fontWeight:700,color:"#9a3412" }}>{p.name}</div>
-                        <div style={{ fontSize:12,color:"#6b7280" }}>{fmtTime(p.parkedAt)} · {p.items.reduce((s,i)=>s+i.qty,0)} ລາຍການ</div>
-                        <div style={{ fontSize:11,color:"#9ca3af",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>
+                        <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{fmtTime(p.parkedAt)} · {p.items.reduce((s,i)=>s+i.qty,0)} ລາຍການ</div>
+                        <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>
                           {p.items.map(i=>`${i.emoji}${i.name}×${i.qty}`).join(" · ")}
                         </div>
                       </div>
-                      <div style={{ fontSize:14,fontWeight:700,color:"#7c3aed",minWidth:80,textAlign:"right" }}>{formatKip(ptotal)}</div>
-                      <button onClick={()=>resumeParked(p)} style={{ padding:"8px 12px",background:"#16a34a",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer",fontSize:12 }}>▶ ສືບຕໍ່</button>
-                      <button onClick={()=>deleteParked(p.id)} style={{ padding:"8px 10px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,cursor:"pointer",fontSize:12 }}>🗑</button>
+                      <div style={{ fontSize:14,fontWeight:700,color:"var(--price,#7c3aed)",minWidth:80,textAlign:"right" }}>{formatKip(ptotal)}</div>
+                      <button onClick={()=>resumeParked(p)} style={{ padding:"8px 12px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:12 }}>▶ ສືບຕໍ່</button>
+                      <button onClick={()=>deleteParked(p.id)} style={{ padding:"8px 10px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:12 }}>🗑</button>
                     </div>
                   );
                 })
@@ -2029,18 +2134,18 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 
       {mixItem && cartChannel && (
         <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:16 }}>
-          <div role="alertdialog" style={{ background:"#fff",borderRadius:16,padding:22,maxWidth:380,width:"100%",boxSizing:"border-box" }}>
+          <div role="alertdialog" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:22,maxWidth:380,width:"100%",boxSizing:"border-box" }}>
             <div style={{ fontSize:18,fontWeight:700,marginBottom:10 }}>⚠️ ລາຄາບໍ່ຄືກັນ</div>
             <div style={{ fontSize:15,lineHeight:1.6,marginBottom:16 }}>ໃບບິນນີ້ແມ່ນ <b>{cartChannel.label}</b>, ແຕ່ <b>{mixItem.name}</b> ແມ່ນລາຄາ <b>{channelOf(mixItem.cat).label}</b>.<br/>ໃສ່ໃບບິນດຽວກັນບໍ່ໄດ້.</div>
-            <button onClick={()=>{ setMixItem(null); pickChannel(cartChannel); }} style={{ width:"100%",minHeight:48,borderRadius:10,border:"none",background:"#1a1a2e",color:"#f4d03f",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປເມນູ {cartChannel.label}</button>
-            <button onClick={()=>{ setMixItem(null); setShowParkModal(true); }} style={{ width:"100%",minHeight:48,marginTop:8,borderRadius:10,border:"1px solid #ea580c",background:"#fff",color:"#c2410c",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>📋 ພັກໃບບິນນີ້ໄວ້ກ່ອນ</button>
+            <button onClick={()=>{ setMixItem(null); pickChannel(cartChannel); }} style={{ width:"100%",minHeight:48,borderRadius:"calc(10px * var(--r,1))",border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປເມນູ {cartChannel.label}</button>
+            <button onClick={()=>{ setMixItem(null); setShowParkModal(true); }} style={{ width:"100%",minHeight:48,marginTop:8,borderRadius:"calc(10px * var(--r,1))",border:"1px solid #ea580c",background:"var(--card,#fff)",color:"#c2410c",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>📋 ພັກໃບບິນນີ້ໄວ້ກ່ອນ</button>
           </div>
         </div>
       )}
       {undo && cart.length===0 && (
-        <div role="status" style={{ position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:isMobile?"calc(76px + env(safe-area-inset-bottom, 0px))":20,zIndex:990,background:"#1a1a2e",color:"#fff",borderRadius:12,padding:"6px 6px 6px 16px",display:"flex",alignItems:"center",gap:14,boxShadow:"0 6px 20px rgba(0,0,0,0.3)",whiteSpace:"nowrap" }}>
+        <div role="status" style={{ position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:isMobile?"calc(76px + env(safe-area-inset-bottom, 0px))":20,zIndex:990,background:"var(--bar,#1a1a2e)",color:"#fff",borderRadius:"calc(12px * var(--r,1))",padding:"6px 6px 6px 16px",display:"flex",alignItems:"center",gap:14,boxShadow:"0 6px 20px rgba(0,0,0,0.3)",whiteSpace:"nowrap" }}>
           <span style={{ fontSize:14 }}>ລ້າງລາຍການແລ້ວ</span>
-          <button onClick={undoClear} style={{ minHeight:44,padding:"0 16px",borderRadius:8,border:"none",background:"#f4d03f",color:"#1a1a2e",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>↩ ເອົາຄືນ</button>
+          <button onClick={undoClear} style={{ minHeight:44,padding:"0 16px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>↩ ເອົາຄືນ</button>
         </div>
       )}
       {customItem && <CustomItemModal item={customItem==="new" ? null : customItem} onSave={saveCustom} onCancel={()=>setCustomItem(null)}
@@ -2060,10 +2165,10 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 function KipTooltip({ active, payload, label, masked }) {
   if (!active || !payload?.length) return null;
   return (
-    <div style={{ background:"#fff", border:"1px solid #e5e7eb", borderRadius:8, padding:"8px 12px", fontSize:12, boxShadow:"0 2px 8px rgba(0,0,0,0.1)" }}>
-      <div style={{ fontWeight:700, marginBottom:4, color:"#1a1a2e" }}>{label}</div>
+    <div style={{ background:"var(--card,#fff)", border:"1px solid var(--line,#e5e7eb)", borderRadius:"calc(8px * var(--r,1))", padding:"8px 12px", fontSize:12, boxShadow:"0 2px 8px rgba(0,0,0,0.1)" }}>
+      <div style={{ fontWeight:700, marginBottom:4, color:"var(--ink,#1a1a2e)" }}>{label}</div>
       {payload.map((p,i)=>(
-        <div key={i} style={{ color:p.color || "#7c3aed" }}>
+        <div key={i} style={{ color:p.color || "var(--price,#7c3aed)" }}>
           {p.name}: {typeof p.value === "number" && p.name !== "ໃບບິນ" ? maskKip(masked, p.value) : p.value}
         </div>
       ))}
@@ -2080,13 +2185,13 @@ function SyncBadge() {
     return () => clearInterval(id);
   }, []);
   const cfg = {
-    online:   { bg:"#dcfce7", color:"#16a34a", label:"🟢 Cloud Sync" },
-    offline:  { bg:"#fed7aa", color:"#ea580c", label:"🟡 Offline" },
-    "no-db":  { bg:"#f3f4f6", color:"#6b7280", label:"⚪ Local Only" },
-    checking: { bg:"#f3f4f6", color:"#6b7280", label:"… Checking" },
-  }[status] || { bg:"#f3f4f6", color:"#6b7280", label:"—" };
+    online:   { bg:"#dcfce7", color:"var(--ok,#16a34a)", label:"🟢 Cloud Sync" },
+    offline:  { bg:"#fed7aa", color:"var(--warn,#ea580c)", label:"🟡 Offline" },
+    "no-db":  { bg:"#f3f4f6", color:"var(--mute,#6b7280)", label:"⚪ Local Only" },
+    checking: { bg:"#f3f4f6", color:"var(--mute,#6b7280)", label:"… Checking" },
+  }[status] || { bg:"#f3f4f6", color:"var(--mute,#6b7280)", label:"—" };
   return (
-    <div style={{ padding:"5px 10px", background:cfg.bg, borderRadius:20, fontSize:11, fontWeight:600, color:cfg.color, whiteSpace:"nowrap" }}>
+    <div style={{ padding:"5px 10px", background:cfg.bg, borderRadius:"calc(20px * var(--r,1))", fontSize:11, fontWeight:600, color:cfg.color, whiteSpace:"nowrap" }}>
       {cfg.label}
     </div>
   );
@@ -2114,7 +2219,7 @@ function OfflineBanner() {
     <div style={{
       position:"sticky", top:0, zIndex:51,
       width:"100%", background:"#b91c1c", color:"#fff",
-      fontFamily:"'Noto Sans Lao',sans-serif", fontSize:12, fontWeight:700,
+      fontFamily:"var(--font,'Noto Sans Lao',sans-serif)", fontSize:12, fontWeight:700,
       textAlign:"center", padding:"6px 10px", lineHeight:1.4, flexShrink:0,
     }}>
       ⚠️ ພື້ນທີ່ໃນເຄື່ອງເຕັມ — ຂໍ້ມູນໃໝ່ຈະຫາຍເມື່ອປິດແອັບ! ລຶບຮູບເມນູອອກ<br/>
@@ -2126,8 +2231,8 @@ function OfflineBanner() {
   return (
     <div style={{
       position:"sticky", top:0, zIndex:50,
-      width:"100%", background: isNoDb ? "#6b7280" : "#dc2626", color:"#fff",
-      fontFamily:"'Noto Sans Lao',sans-serif", fontSize:12, fontWeight:700,
+      width:"100%", background: isNoDb ? "#6b7280" : "var(--bad,#dc2626)", color:"#fff",
+      fontFamily:"var(--font,'Noto Sans Lao',sans-serif)", fontSize:12, fontWeight:700,
       textAlign:"center", padding:"6px 10px", lineHeight:1.4, flexShrink:0,
     }}>
       {isNoDb
@@ -2190,7 +2295,7 @@ function UpdatePrompt({ onReload }) {
   return (
     <div onClick={onReload} style={{
       position:"sticky", top:0, zIndex:60, width:"100%", background:"#2563eb", color:"#fff",
-      fontFamily:"'Noto Sans Lao',sans-serif", fontSize:13, fontWeight:700,
+      fontFamily:"var(--font,'Noto Sans Lao',sans-serif)", fontSize:13, fontWeight:700,
       textAlign:"center", padding:"9px 10px", cursor:"pointer", flexShrink:0,
     }}>
       🔄 ມີເວີຊັນໃໝ່ — ແຕະເພື່ອອັບເດດ / New version available — tap to update
@@ -2335,13 +2440,13 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
   };
 
   return (
-    <div style={{ padding:"20px 24px", fontFamily:"'Noto Sans Lao',sans-serif", background:"#f0ece4", minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px", fontFamily:"var(--font,'Noto Sans Lao',sans-serif)", background:"var(--page,#f0ece4)", minHeight:"100vh" }}>
 
       {/* Header */}
       <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16, flexWrap:"wrap", gap:10 }}>
         <div>
           <h1 style={{ margin:0, fontSize:22, fontWeight:700 }}>📊 Dashboard</h1>
-          <div style={{ fontSize:13, color:"#6b7280" }}>ລາຍງານຍອດຂາຍ</div>
+          <div style={{ fontSize:13, color:"var(--mute,#6b7280)" }}>ລາຍງານຍອດຂາຍ</div>
         </div>
         <div style={{ display:"flex", gap:8, alignItems:"center", flexWrap:"wrap" }}>
           <EyeToggle masked={masked} onToggle={onToggleNumbers} />
@@ -2353,13 +2458,13 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
       <div style={{ display:"flex", gap:8, alignItems:"center", marginBottom:16, flexWrap:"wrap" }}>
         <div style={{ display:"flex", gap:6 }}>
           {[["today","ມື້ນີ້"],["week","7ວັນ"],["month","ເດືອນ"],["annual","ປີ"]].map(([v,l]) => (
-            <button key={v} onClick={()=>setRange(v)} style={{ padding:"8px 14px", borderRadius:20, border:"none", cursor:"pointer", background:range===v?"#1a1a2e":"#fff", color:range===v?"#f4d03f":"#374151", fontWeight:range===v?700:500, fontSize:13 }}>{l}</button>
+            <button key={v} onClick={()=>setRange(v)} style={{ padding:"8px 14px", borderRadius:"calc(20px * var(--r,1))", border:"none", cursor:"pointer", background:range===v?"var(--bar,#1a1a2e)":"var(--card,#fff)", color:range===v?"var(--gold,#f4d03f)":"var(--ink2,#374151)", fontWeight:range===v?700:500, fontSize:13 }}>{l}</button>
           ))}
         </div>
-        <input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", fontSize:13 }} />
-        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()-1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12 }}>← ກ່ອນ</button>
-        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()+1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12 }}>ຕໍ່ໄປ →</button>
-        <button onClick={()=>setSelectedDate(new Date().toISOString().slice(0,10))} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#f0f9ff", color:"#0284c7", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວັນນີ້</button>
+        <input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:13 }} />
+        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()-1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12 }}>← ກ່ອນ</button>
+        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()+1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12 }}>ຕໍ່ໄປ →</button>
+        <button onClick={()=>setSelectedDate(new Date().toISOString().slice(0,10))} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"#f0f9ff", color:"var(--sky,#0284c7)", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວັນນີ້</button>
       </div>
 
       {/* KPI Cards: totals, then the same revenue split by payment method */}
@@ -2373,9 +2478,9 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
         ]].map((row, i) => (
       <div key={i} style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(145px,1fr))", gap:12, marginBottom:i ? 20 : 12 }}>
         {row.map(([ic,l,v,c]) => (
-          <div key={l} style={{ background:"#fff", borderRadius:12, padding:14, border:"1px solid #e5e7eb" }}>
+          <div key={l} style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:14, border:"1px solid var(--line,#e5e7eb)" }}>
             <div style={{ fontSize:20 }}>{ic}</div>
-            <div style={{ fontSize:11, color:"#6b7280", marginTop:4 }}>{l}</div>
+            <div style={{ fontSize:11, color:"var(--mute,#6b7280)", marginTop:4 }}>{l}</div>
             <div style={{ fontSize:16, fontWeight:700, color:c, marginTop:2 }}>{v}</div>
           </div>
         ))}
@@ -2383,7 +2488,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
       ))}
 
       {/* 7-Day Sales Trend */}
-      <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb", marginBottom:16 }}>
+      <div style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)", marginBottom:16 }}>
         <div style={{ fontSize:14, fontWeight:600, marginBottom:14 }}>📅 ຍອດຂາຍ 7 ວັນຫຼ້າສຸດ</div>
         <ResponsiveContainer width="100%" height={190}>
           <BarChart data={dayTrend} margin={{ top:4, right:8, left:0, bottom:4 }}>
@@ -2391,7 +2496,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
             <XAxis dataKey="date" tick={{ fontSize:11, fill:"#6b7280" }} axisLine={false} tickLine={false} />
             <YAxis tickFormatter={v => masked ? "" : v > 0 ? `${(v/1000).toFixed(0)}K` : "0"} tick={{ fontSize:10, fill:"#9ca3af" }} axisLine={false} tickLine={false} width={36} />
             <Tooltip content={<KipTooltip masked={masked} />} />
-            <Bar dataKey="ລາຍຮັບ" fill="#7c3aed" radius={[5,5,0,0]} maxBarSize={48} />
+            <Bar dataKey="ລາຍຮັບ" fill="var(--price,#7c3aed)" radius={[5,5,0,0]} maxBarSize={48} />
           </BarChart>
         </ResponsiveContainer>
       </div>
@@ -2400,7 +2505,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
       <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16, marginBottom:16 }}>
 
         {/* Peak Hours */}
-        <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14, fontWeight:600, marginBottom:14 }}>⏰ ຊົ່ວໂມງຂາຍດີ</div>
           <ResponsiveContainer width="100%" height={165}>
             <BarChart data={hourly} margin={{ top:4, right:4, left:-22, bottom:4 }}>
@@ -2417,22 +2522,22 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
         </div>
 
         {/* Top Products */}
-        <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14, fontWeight:600, marginBottom:14 }}>🏆 ເມນູຂາຍດີ</div>
           {topItems.length === 0
-            ? <div style={{ color:"#9ca3af", textAlign:"center", padding:20, fontSize:13 }}>ຍັງບໍ່ມີ</div>
+            ? <div style={{ color:"var(--faint,#9ca3af)", textAlign:"center", padding:20, fontSize:13 }}>ຍັງບໍ່ມີ</div>
             : topItems.slice(0,6).map((it, i) => (
                 <div key={it.name} style={{ display:"flex", alignItems:"center", gap:8, marginBottom:9 }}>
-                  <span style={{ width:20, height:20, borderRadius:"50%", background:i<3?"#f4d03f":"#f3f4f6", display:"flex", alignItems:"center", justifyContent:"center", fontSize:10, fontWeight:700, color:i<3?"#1a1a2e":"#6b7280", flexShrink:0 }}>{i+1}</span>
+                  <span style={{ width:20, height:20, borderRadius:"50%", background:i<3?"var(--hi,#f4d03f)":"var(--soft,#f3f4f6)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:10, fontWeight:700, color:i<3?"var(--ink,#1a1a2e)":"var(--mute,#6b7280)", flexShrink:0 }}>{i+1}</span>
                   <span style={{ fontSize:15 }}>{it.emoji}</span>
                   <div style={{ flex:1, minWidth:0 }}>
                     <div style={{ fontSize:12, fontWeight:600, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" }}>{it.name}</div>
                     <div style={{ display:"flex", alignItems:"center", gap:4, marginTop:2 }}>
-                      <div style={{ height:4, background:"#7c3aed", borderRadius:2, width:`${(it.qty/topItems[0].qty)*100}%`, minWidth:4 }} />
-                      <span style={{ fontSize:10, color:"#9ca3af", whiteSpace:"nowrap" }}>{it.qty} ຊິ້ນ</span>
+                      <div style={{ height:4, background:"var(--price,#7c3aed)", borderRadius:2, width:`${(it.qty/topItems[0].qty)*100}%`, minWidth:4 }} />
+                      <span style={{ fontSize:10, color:"var(--faint,#9ca3af)", whiteSpace:"nowrap" }}>{it.qty} ຊິ້ນ</span>
                     </div>
                   </div>
-                  <div style={{ fontSize:11, fontWeight:700, color:"#7c3aed", whiteSpace:"nowrap" }}>{K(it.rev)}</div>
+                  <div style={{ fontSize:11, fontWeight:700, color:"var(--price,#7c3aed)", whiteSpace:"nowrap" }}>{K(it.rev)}</div>
                 </div>
               ))
           }
@@ -2441,7 +2546,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
 
       {/* Top Products Bar Chart */}
       {topChartData.length > 0 && (
-        <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb", marginBottom:16 }}>
+        <div style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)", marginBottom:16 }}>
           <div style={{ fontSize:14, fontWeight:600, marginBottom:14 }}>📦 ລາຍຮັບຕາມສິນຄ້າ (Top 6)</div>
           <ResponsiveContainer width="100%" height={190}>
             <BarChart data={topChartData} margin={{ top:4, right:8, left:0, bottom:4 }}>
@@ -2458,7 +2563,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
       )}
 
       {/* Payment Breakdown */}
-      <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb", marginBottom:16 }}>
+      <div style={{ background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)", marginBottom:16 }}>
         <div style={{ fontSize:14, fontWeight:600, marginBottom:14 }}>💳 ວິທີຊຳລະ</div>
         <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(100px,1fr))", gap:10 }}>
           {PAYMENTS.filter(m=>!m.free).map(m => ({ label:`${m.icon} ${m.lao}`, value:byPay(m.id), color:m.tint }))
@@ -2468,18 +2573,18 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
               <div key={m.label} style={{ textAlign:"center", padding:10 }}>
                 <div style={{ fontSize:13, marginBottom:6 }}>{m.label}</div>
                 <div style={{ fontSize:15, fontWeight:700, color:m.color }}>{K(m.value)}</div>
-                <div style={{ fontSize:11, color:"#9ca3af", marginTop:2 }}>{pct.toFixed(1)}%</div>
-                <div style={{ height:5, background:"#f3f4f6", borderRadius:3, marginTop:8, overflow:"hidden" }}>
-                  <div style={{ height:"100%", background:m.color, borderRadius:3, width:`${pct}%`, transition:"width 0.5s ease" }} />
+                <div style={{ fontSize:11, color:"var(--faint,#9ca3af)", marginTop:2 }}>{pct.toFixed(1)}%</div>
+                <div style={{ height:5, background:"var(--soft,#f3f4f6)", borderRadius:"calc(3px * var(--r,1))", marginTop:8, overflow:"hidden" }}>
+                  <div style={{ height:"100%", background:m.color, borderRadius:"calc(3px * var(--r,1))", width:`${pct}%`, transition:"width 0.5s ease" }} />
                 </div>
               </div>
             );
           })}
         </div>
         {dlFee > 0 && (
-          <div style={{ marginTop:14, paddingTop:12, borderTop:"1px solid #f3f4f6", fontSize:13 }}>
+          <div style={{ marginTop:14, paddingTop:12, borderTop:"1px solid var(--soft,#f3f4f6)", fontSize:13 }}>
             <div style={{ display:"flex", justifyContent:"space-between", marginBottom:4 }}>
-              <span style={{ color:"#6b7280" }}>🛵 ຂາຍຜ່ານແອັບສົ່ງ / Delivery</span><span>{K(dlGross)}</span>
+              <span style={{ color:"var(--mute,#6b7280)" }}>🛵 ຂາຍຜ່ານແອັບສົ່ງ / Delivery</span><span>{K(dlGross)}</span>
             </div>
             <div style={{ display:"flex", justifyContent:"space-between", marginBottom:4, color:"#b91c1c" }}>
               <span>− ຄ່າຄອມ / Commission</span><span>{K(dlFee)}</span>
@@ -2492,16 +2597,16 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
       </div>
 
       {/* AI Analysis */}
-      <div style={{ background:"#1a1a2e", borderRadius:12, padding:20 }}>
+      <div style={{ background:"var(--bar,#1a1a2e)", borderRadius:"calc(12px * var(--r,1))", padding:20 }}>
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:12 }}>
-          <div style={{ fontSize:15, fontWeight:600, color:"#f4d03f" }}>🤖 AI ວິເຄາະ</div>
-          <button onClick={getAI} disabled={loadingAI} style={{ padding:"8px 14px", background:"#f4d03f", color:"#1a1a2e", border:"none", borderRadius:8, fontWeight:700, cursor:"pointer", fontSize:13, opacity:loadingAI?0.7:1 }}>
+          <div style={{ fontSize:15, fontWeight:600, color:"var(--gold,#f4d03f)" }}>🤖 AI ວິເຄາະ</div>
+          <button onClick={getAI} disabled={loadingAI} style={{ padding:"8px 14px", background:"var(--hi,#f4d03f)", color:"var(--ink,#1a1a2e)", border:"none", borderRadius:"calc(8px * var(--r,1))", fontWeight:700, cursor:"pointer", fontSize:13, opacity:loadingAI?0.7:1 }}>
             {loadingAI ? "⏳ ກຳລັງ..." : "✨ ວິເຄາະ"}
           </button>
         </div>
         {aiInsight
           ? <div style={{ fontSize:13, color:"#e5e7eb", lineHeight:1.8, whiteSpace:"pre-wrap" }}>{aiInsight}</div>
-          : <div style={{ fontSize:13, color:"#6b7280", textAlign:"center", padding:"16px 0" }}>ກົດວິເຄາະ ເພື່ອຮັບຄຳແນະນຳ AI</div>
+          : <div style={{ fontSize:13, color:"var(--nav,#6b7280)", textAlign:"center", padding:"16px 0" }}>ກົດວິເຄາະ ເພື່ອຮັບຄຳແນະນຳ AI</div>
         }
       </div>
     </div>
@@ -2626,24 +2731,24 @@ function ProductionView({ menu, categories, sales, production, onSave }) {
     varn: a.varn + (r.variance || 0),
   }), { made:0, sold:0, left:0, disc:0, varn:0 });
 
-  const inp = { width:60, padding:"7px 6px", borderRadius:7, border:"1px solid #e5e7eb", fontSize:13, textAlign:"right", boxSizing:"border-box" };
-  const card = { background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb", marginBottom:14 };
+  const inp = { width:60, padding:"7px 6px", borderRadius:"calc(7px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:13, textAlign:"right", boxSizing:"border-box" };
+  const card = { background:"var(--card,#fff)", borderRadius:"calc(12px * var(--r,1))", padding:16, border:"1px solid var(--line,#e5e7eb)", marginBottom:14 };
 
   return (
-    <div style={{ padding:"20px 24px", fontFamily:"'Noto Sans Lao',sans-serif", background:"#f0ece4", minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px", fontFamily:"var(--font,'Noto Sans Lao',sans-serif)", background:"var(--page,#f0ece4)", minHeight:"100vh" }}>
       <h1 style={{ margin:"0 0 4px", fontSize:22, fontWeight:700 }}>🍞 ຜະລິດປະຈຳວັນ</h1>
-      <div style={{ fontSize:13, color:"#6b7280", marginBottom:16 }}>Daily production — ໃສ່ແຕ່ “ເຮັດ” ແລະ “ເຫຼືອ”, ທີ່ເຫຼືອຄິດໄລ່ໃຫ້ / you enter made and left, the rest is worked out</div>
+      <div style={{ fontSize:13, color:"var(--mute,#6b7280)", marginBottom:16 }}>Daily production — ໃສ່ແຕ່ “ເຮັດ” ແລະ “ເຫຼືອ”, ທີ່ເຫຼືອຄິດໄລ່ໃຫ້ / you enter made and left, the rest is worked out</div>
 
       <div style={{ ...card, display:"flex", gap:12, flexWrap:"wrap", alignItems:"center" }}>
         <span style={{ fontSize:13, fontWeight:600 }}>📅 ວັນທີ / Date</span>
-        <input type="date" value={date} max={today} onChange={e=>{ setDate(e.target.value); setDraft({}); }} style={{ padding:"8px 10px", borderRadius:8, border:"1px solid #e5e7eb", fontSize:14 }} />
-        <button onClick={()=>{ setDate(today); setDraft({}); }} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12, fontWeight:600 }}>ມື້ນີ້ / Today</button>
-        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 ຫາເມນູອື່ນ / find another item" style={{ flex:"1 1 200px", padding:"8px 10px", borderRadius:8, border:"1px solid #e5e7eb", fontSize:13 }} />
+        <input type="date" value={date} max={today} onChange={e=>{ setDate(e.target.value); setDraft({}); }} style={{ padding:"8px 10px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:14 }} />
+        <button onClick={()=>{ setDate(today); setDraft({}); }} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12, fontWeight:600 }}>ມື້ນີ້ / Today</button>
+        <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 ຫາເມນູອື່ນ / find another item" style={{ flex:"1 1 200px", padding:"8px 10px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:13 }} />
         <div style={{ display:"flex", gap:6, flexWrap:"wrap", flexBasis:"100%" }}>
           {[...categories.filter(c=>menu.some(m=>m.cat===c.id)), {id:"all",label:"ທັງໝົດ / All"}].map(c=>(
             <button key={c.id} onClick={()=>pickCat(c.id)} style={{
-              padding:"6px 12px", borderRadius:20, cursor:"pointer", fontSize:12, fontWeight:cat===c.id?700:500,
-              border:"none", background:cat===c.id?"#1a1a2e":"#f3f4f6", color:cat===c.id?"#f4d03f":"#374151"
+              padding:"6px 12px", borderRadius:"calc(20px * var(--r,1))", cursor:"pointer", fontSize:12, fontWeight:cat===c.id?700:500,
+              border:"none", background:cat===c.id?"var(--bar,#1a1a2e)":"var(--soft,#f3f4f6)", color:cat===c.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)"
             }}>{c.label}</button>
           ))}
         </div>
@@ -2653,7 +2758,7 @@ function ProductionView({ menu, categories, sales, production, onSave }) {
         {[["ເຮັດ / Made", T.made, "#2563eb"], ["ຂາຍ / Sold", T.sold, "#16a34a"],
           ["ເຫຼືອ / Left", T.left, "#d97706"], ["ຖິ້ມ / Binned", T.disc, "#dc2626"],
           ["ຂາດ / Unaccounted", T.varn, T.varn < 0 ? "#dc2626" : "#9ca3af"]].map(([l,v,c])=>(
-          <div key={l}><div style={{ fontSize:11, color:"#6b7280", marginBottom:4 }}>{l}</div>
+          <div key={l}><div style={{ fontSize:11, color:"var(--mute,#6b7280)", marginBottom:4 }}>{l}</div>
             <div style={{ fontSize:20, fontWeight:700, color:c }}>{v}</div></div>
         ))}
       </div>
@@ -2661,28 +2766,28 @@ function ProductionView({ menu, categories, sales, production, onSave }) {
       <div style={{ ...card, padding:0, overflow:"hidden" }}>
         <div style={{ overflowX:"auto" }}>
           <table style={{ borderCollapse:"collapse", fontSize:12, minWidth:720, width:"100%" }}>
-            <thead><tr style={{ background:"#f9fafb" }}>
+            <thead><tr style={{ background:"var(--softer,#f9fafb)" }}>
               {[["ເມນູ / Item","left"],["ຍົກມາ","right"],["ເຮັດ / Made","right"],["ຂາຍ","right"],["ຄວນເຫຼືອ","right"],["ເຫຼືອຈິງ / Left","right"],["ຖິ້ມ","right"],["ຂາດ","right"]].map(([h,al])=>(
-                <th key={h} style={{ padding:"9px 8px", textAlign:al, fontWeight:700, borderBottom:"1px solid #e5e7eb", whiteSpace:"nowrap" }}>{h}</th>
+                <th key={h} style={{ padding:"9px 8px", textAlign:al, fontWeight:700, borderBottom:"1px solid var(--line,#e5e7eb)", whiteSpace:"nowrap" }}>{h}</th>
               ))}
             </tr></thead>
             <tbody>
               {rows.map(r=>(
-                <tr key={r.m.id} style={{ borderBottom:"1px solid #f3f4f6" }}>
+                <tr key={r.m.id} style={{ borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
                   <td style={{ padding:"6px 8px", minWidth:150 }}>
                     <div style={{ fontWeight:600 }}>{r.m.name}</div>
-                    <div style={{ fontSize:10, color:"#9ca3af" }}>
+                    <div style={{ fontSize:10, color:"var(--faint,#9ca3af)" }}>
                       {r.m.nameLao || "—"}{r.suggest!=null && <span style={{ color:"#2563eb" }}> · ແນະນຳ {r.suggest}</span>}
                     </div>
                   </td>
-                  <td style={{ padding:"6px 8px", textAlign:"right", color:r.carryIn?"#d97706":"#d1d5db" }}>{r.carryIn||"—"}</td>
+                  <td style={{ padding:"6px 8px", textAlign:"right", color:r.carryIn?"var(--amber,#d97706)":"#d1d5db" }}>{r.carryIn||"—"}</td>
                   <td style={{ padding:"6px 8px", textAlign:"right" }}>
                     <input type="number" min="0" value={r.made} placeholder={r.suggest!=null?String(r.suggest):"0"}
                       onChange={e=>setDraft(d=>({...d,[r.m.id]:{...(d[r.m.id]||{}),made:e.target.value}}))}
                       onBlur={()=>commit(r.m,{})} style={inp} />
                   </td>
-                  <td style={{ padding:"6px 8px", textAlign:"right", fontWeight:700, color:"#16a34a" }}>{r.sold||"—"}</td>
-                  <td style={{ padding:"6px 8px", textAlign:"right", color:"#6b7280" }}>{(Number(r.made)||r.carryIn)?r.should:"—"}</td>
+                  <td style={{ padding:"6px 8px", textAlign:"right", fontWeight:700, color:"var(--ok,#16a34a)" }}>{r.sold||"—"}</td>
+                  <td style={{ padding:"6px 8px", textAlign:"right", color:"var(--mute,#6b7280)" }}>{(Number(r.made)||r.carryIn)?r.should:"—"}</td>
                   <td style={{ padding:"6px 8px", textAlign:"right" }}>
                     <input type="number" min="0" value={r.left} placeholder="0"
                       onChange={e=>setDraft(d=>({...d,[r.m.id]:{...(d[r.m.id]||{}),left:e.target.value}}))}
@@ -2694,19 +2799,19 @@ function ProductionView({ menu, categories, sales, production, onSave }) {
                       onBlur={()=>commit(r.m,{})} style={{ ...inp, width:52 }} />
                   </td>
                   <td style={{ padding:"6px 8px", textAlign:"right", fontWeight:700, whiteSpace:"nowrap",
-                        color:r.variance==null?"#d1d5db":r.variance<0?"#dc2626":r.variance>0?"#d97706":"#16a34a" }}>
+                        color:r.variance==null?"#d1d5db":r.variance<0?"var(--bad,#dc2626)":r.variance>0?"var(--amber,#d97706)":"var(--ok,#16a34a)" }}>
                     {r.variance==null?"—":(r.variance>0?"+":"")+r.variance}
                   </td>
                 </tr>
               ))}
-              {rows.length===0&&<tr><td colSpan={8} style={{ padding:24, textAlign:"center", color:"#9ca3af" }}>
+              {rows.length===0&&<tr><td colSpan={8} style={{ padding:24, textAlign:"center", color:"var(--faint,#9ca3af)" }}>
                 {search?"ບໍ່ພົບເມນູ / no match":"ຍັງບໍ່ມີລາຍການ — ຄົ້ນຫາເມນູເພື່ອເລີ່ມ / nothing yet, search for an item to start"}</td></tr>}
             </tbody>
           </table>
         </div>
       </div>
 
-      <div style={{ fontSize:11, color:"#9ca3af", lineHeight:1.7 }}>
+      <div style={{ fontSize:11, color:"var(--faint,#9ca3af)", lineHeight:1.7 }}>
         ຍົກມາ = ເຫຼືອມື້ວານ − ຖິ້ມ · ຄວນເຫຼືອ = ຍົກມາ + ເຮັດ − ຂາຍ · ຂາດ = ເຫຼືອຈິງ − ຄວນເຫຼືອ<br/>
         Carried in = yesterday's left minus binned. Unaccounted is negative when stock went without being rung up.
       </div>
@@ -2760,9 +2865,9 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
   const list=recipes.filter(r=>!r.deleted).sort((a,b)=>String(a.name).localeCompare(String(b.name)));
   const cfg={ ...COST_CFG_DEFAULT, ...(costCfg||{}) };
 
-  const inp={ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:13,boxSizing:"border-box" };
-  const card={ background:"#fff",borderRadius:12,padding:18,border:"1px solid #e5e7eb",marginBottom:16 };
-  const lbl={ fontSize:11,color:"#6b7280",marginBottom:4 };
+  const inp={ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13,boxSizing:"border-box" };
+  const card={ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:16 };
+  const lbl={ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 };
 
   const calc=edit?calcRecipe(edit,cfg):null;
   const setIng=(i,patch)=>setEdit(e=>({ ...e, ingredients:e.ingredients.map((g,n)=>n===i?{...g,...patch}:g) }));
@@ -2783,9 +2888,9 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
   };
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <h1 style={{ margin:"0 0 4px",fontSize:22,fontWeight:700 }}>🧮 ຕົ້ນທຶນເມນູ</h1>
-      <div style={{ fontSize:13,color:"#6b7280",marginBottom:16 }}>Recipe costing — work out COGS and a selling price. ບໍ່ກ່ຽວກັບຍອດຂາຍ / separate from sales.</div>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:16 }}>Recipe costing — work out COGS and a selling price. ບໍ່ກ່ຽວກັບຍອດຂາຍ / separate from sales.</div>
 
       {/* Global assumptions */}
       <div style={{ ...card,display:"flex",gap:12,flexWrap:"wrap",alignItems:"flex-end" }}>
@@ -2801,7 +2906,7 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
           <div style={lbl}>ປັດຂຶ້ນເປັນ / Round up to (₭)</div>
           <input type="number" min="1" value={cfg.roundTo} onChange={e=>onSaveCfg({...cfg,roundTo:Number(e.target.value)||1})} style={inp} />
         </div>
-        <div style={{ flex:"2 1 260px",fontSize:11,color:"#6b7280",lineHeight:1.6 }}>
+        <div style={{ flex:"2 1 260px",fontSize:11,color:"var(--mute,#6b7280)",lineHeight:1.6 }}>
           ລາຄາແນະນຳ = ຕົ້ນທຶນວັດຖຸດິບ ÷ (100% − {cfg.fixedPct}% − {cfg.profitPct}%)<br/>
           Suggested price = COGS ÷ (100% − fixed% − profit%). Fixed cost covers rent, wages and utilities as a share of sales.
         </div>
@@ -2811,9 +2916,9 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
         <>
           <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,flexWrap:"wrap",gap:8 }}>
             <div style={{ fontSize:15,fontWeight:700 }}>ສູດທີ່ບັນທຶກໄວ້ / Saved recipes ({list.length})</div>
-            <button onClick={()=>setEdit({...blank})} style={{ padding:"10px 18px",background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>+ ສ້າງສູດໃໝ່</button>
+            <button onClick={()=>setEdit({...blank})} style={{ padding:"10px 18px",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ສ້າງສູດໃໝ່</button>
           </div>
-          {list.length===0 && <div style={{ ...card,textAlign:"center",color:"#9ca3af",fontSize:13 }}>ຍັງບໍ່ມີສູດ — ກົດ “ສ້າງສູດໃໝ່”<br/>No recipes yet — start with one item and add its ingredients.</div>}
+          {list.length===0 && <div style={{ ...card,textAlign:"center",color:"var(--faint,#9ca3af)",fontSize:13 }}>ຍັງບໍ່ມີສູດ — ກົດ “ສ້າງສູດໃໝ່”<br/>No recipes yet — start with one item and add its ingredients.</div>}
           {list.map(r=>{
             const c=calcRecipe(r,cfg);
             const ok=c.price>0 && c.profitAmt>0;
@@ -2821,15 +2926,15 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
               <div key={r.id} onClick={()=>setEdit({ ...r, price:r.price==null?"":String(r.price), ingredients:r.ingredients.length?r.ingredients:blank.ingredients })}
                 style={{ ...card,marginBottom:10,padding:14,cursor:"pointer",display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap" }}>
                 <div style={{ minWidth:160 }}>
-                  <div style={{ fontSize:14,fontWeight:700 }}>{r.name}{r.nameLao?<span style={{ fontWeight:400,color:"#6b7280" }}> · {r.nameLao}</span>:null}</div>
-                  <div style={{ fontSize:11,color:"#9ca3af" }}>{(r.ingredients||[]).length} ວັດຖຸດິບ · ໄດ້ {r.yieldQty} ຊິ້ນ/batch</div>
+                  <div style={{ fontSize:14,fontWeight:700 }}>{r.name}{r.nameLao?<span style={{ fontWeight:400,color:"var(--mute,#6b7280)" }}> · {r.nameLao}</span>:null}</div>
+                  <div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{(r.ingredients||[]).length} ວັດຖຸດິບ · ໄດ້ {r.yieldQty} ຊິ້ນ/batch</div>
                 </div>
                 <div style={{ display:"flex",gap:16,flexWrap:"wrap",alignItems:"center" }}>
-                  <div><div style={lbl}>ຕົ້ນທຶນ/ຊິ້ນ</div><div style={{ fontWeight:700,color:"#dc2626" }}>{formatKip(Math.round(c.cogs))}</div></div>
-                  <div><div style={lbl}>ແນະນຳ</div><div style={{ fontWeight:700,color:"#7c3aed" }}>{c.canPrice?formatKip(c.suggested):"—"}</div></div>
+                  <div><div style={lbl}>ຕົ້ນທຶນ/ຊິ້ນ</div><div style={{ fontWeight:700,color:"var(--bad,#dc2626)" }}>{formatKip(Math.round(c.cogs))}</div></div>
+                  <div><div style={lbl}>ແນະນຳ</div><div style={{ fontWeight:700,color:"var(--price,#7c3aed)" }}>{c.canPrice?formatKip(c.suggested):"—"}</div></div>
                   <div><div style={lbl}>ຂາຍຈິງ</div><div style={{ fontWeight:700 }}>{c.price>0?formatKip(c.price):"—"}</div></div>
                   {c.price>0&&(
-                    <div style={{ padding:"4px 10px",borderRadius:20,fontSize:11,fontWeight:700,background:ok?"#dcfce7":"#fee2e2",color:ok?"#16a34a":"#dc2626",whiteSpace:"nowrap" }}>
+                    <div style={{ padding:"4px 10px",borderRadius:"calc(20px * var(--r,1))",fontSize:11,fontWeight:700,background:ok?"#dcfce7":"#fee2e2",color:ok?"var(--ok,#16a34a)":"var(--bad,#dc2626)",whiteSpace:"nowrap" }}>
                       {ok?"✓":"⚠"} ກຳໄລ {c.profitPctAct.toFixed(0)}%
                     </div>
                   )}
@@ -2845,7 +2950,7 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
           <div style={card}>
             <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:8 }}>
               <div style={{ fontSize:15,fontWeight:700 }}>{edit.id?"ແກ້ໄຂສູດ / Edit recipe":"ສູດໃໝ່ / New recipe"}</div>
-              <button onClick={()=>setEdit(null)} style={{ padding:"6px 12px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12 }}>✕ ປິດ</button>
+              <button onClick={()=>setEdit(null)} style={{ padding:"6px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✕ ປິດ</button>
             </div>
             <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",gap:10 }}>
               <div><div style={lbl}>ຊື່ສູດ / Name *</div><input value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})} style={inp} /></div>
@@ -2869,46 +2974,46 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
 
           {/* Ingredients */}
           <div style={{ ...card,padding:0,overflow:"hidden" }}>
-            <div style={{ padding:"14px 18px",fontSize:15,fontWeight:700,borderBottom:"1px solid #f3f4f6" }}>🥣 ວັດຖຸດິບ / Ingredients</div>
+            <div style={{ padding:"14px 18px",fontSize:15,fontWeight:700,borderBottom:"1px solid var(--soft,#f3f4f6)" }}>🥣 ວັດຖຸດິບ / Ingredients</div>
             <div style={{ overflowX:"auto" }}>
               <table style={{ width:"100%",borderCollapse:"collapse",fontSize:12,minWidth:720 }}>
-                <thead><tr style={{ background:"#f9fafb" }}>
+                <thead><tr style={{ background:"var(--softer,#f9fafb)" }}>
                   {["ວັດຖຸດິບ / Item","ຫົວໜ່ວຍ","ຊື້ຈຳນວນ / Buy qty","ລາຄາຊື້ / Buy price","ລາຄາ/ຫົວໜ່ວຍ","ໃຊ້ / Used","ຕົ້ນທຶນ / Cost",""].map((h,i)=>(
-                    <th key={h+i} style={{ padding:"8px 10px",textAlign:i>=2&&i<=6?"right":"left",fontWeight:700,borderBottom:"1px solid #e5e7eb",whiteSpace:"nowrap" }}>{h}</th>
+                    <th key={h+i} style={{ padding:"8px 10px",textAlign:i>=2&&i<=6?"right":"left",fontWeight:700,borderBottom:"1px solid var(--line,#e5e7eb)",whiteSpace:"nowrap" }}>{h}</th>
                   ))}
                 </tr></thead>
                 <tbody>
                   {edit.ingredients.map((g,i)=>{
                     const l=calc.lines[i]||{unitCost:0,lineCost:0};
                     return (
-                      <tr key={i} style={{ borderBottom:"1px solid #f3f4f6" }}>
+                      <tr key={i} style={{ borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
                         <td style={{ padding:"6px 10px",minWidth:150 }}><input value={g.name} onChange={e=>setIng(i,{name:e.target.value})} placeholder="ເຊັ່ນ ແປ້ງ / Flour" style={inp} /></td>
                         <td style={{ padding:"6px 10px" }}>
                           <select value={g.unit} onChange={e=>setIng(i,{unit:e.target.value})} style={{ ...inp,width:74 }}>{UNITS.map(u=><option key={u} value={u}>{u}</option>)}</select>
                         </td>
                         <td style={{ padding:"6px 10px" }}><input type="number" min="0" value={g.buyQty} onChange={e=>setIng(i,{buyQty:e.target.value})} placeholder="1000" style={{ ...inp,width:100,textAlign:"right" }} /></td>
                         <td style={{ padding:"6px 10px" }}><input type="number" min="0" value={g.buyPrice} onChange={e=>setIng(i,{buyPrice:e.target.value})} placeholder="25000" style={{ ...inp,width:110,textAlign:"right" }} /></td>
-                        <td style={{ padding:"6px 10px",textAlign:"right",color:"#6b7280",whiteSpace:"nowrap" }}>{l.unitCost?l.unitCost.toLocaleString(undefined,{maximumFractionDigits:2}):"—"} ₭/{g.unit}</td>
+                        <td style={{ padding:"6px 10px",textAlign:"right",color:"var(--mute,#6b7280)",whiteSpace:"nowrap" }}>{l.unitCost?l.unitCost.toLocaleString(undefined,{maximumFractionDigits:2}):"—"} ₭/{g.unit}</td>
                         <td style={{ padding:"6px 10px" }}><input type="number" min="0" value={g.useQty} onChange={e=>setIng(i,{useQty:e.target.value})} placeholder="120" style={{ ...inp,width:90,textAlign:"right" }} /></td>
                         <td style={{ padding:"6px 10px",textAlign:"right",fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(Math.round(l.lineCost))}</td>
-                        <td style={{ padding:"6px 10px" }}><button onClick={()=>delIng(i)} style={{ padding:"5px 9px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>✕</button></td>
+                        <td style={{ padding:"6px 10px" }}><button onClick={()=>delIng(i)} style={{ padding:"5px 9px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>✕</button></td>
                       </tr>
                     );
                   })}
                 </tbody>
-                <tfoot><tr style={{ background:"#f9fafb" }}>
+                <tfoot><tr style={{ background:"var(--softer,#f9fafb)" }}>
                   <td colSpan={6} style={{ padding:"10px",fontWeight:700 }}>ລວມຕໍ່ batch / Batch total</td>
                   <td style={{ padding:"10px",textAlign:"right",fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(Math.round(calc.batchCost))}</td><td/>
                 </tr></tfoot>
               </table>
             </div>
             <div style={{ padding:"12px 18px" }}>
-              <button onClick={addIng} style={{ padding:"9px 16px",borderRadius:8,border:"1px dashed #d1d5db",background:"#fff",cursor:"pointer",fontSize:13,fontWeight:600 }}>+ ເພີ່ມວັດຖຸດິບ / Add ingredient</button>
+              <button onClick={addIng} style={{ padding:"9px 16px",borderRadius:"calc(8px * var(--r,1))",border:"1px dashed var(--line2,#d1d5db)",background:"var(--card,#fff)",cursor:"pointer",fontSize:13,fontWeight:600 }}>+ ເພີ່ມວັດຖຸດິບ / Add ingredient</button>
             </div>
           </div>
 
           {/* Result */}
-          <div style={{ ...card,background:"#1a1a2e",color:"#fff",border:"none" }}>
+          <div style={{ ...card,background:"var(--bar,#1a1a2e)",color:"#fff",border:"none" }}>
             <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:14 }}>
               {[
                 ["ຕົ້ນທຶນ/ຊິ້ນ / COGS each", formatKip(Math.round(calc.cogs)), "#fca5a5"],
@@ -2928,10 +3033,10 @@ function RecipeView({ recipes, menu, costCfg, onSaveRecipe, onDeleteRecipe, onSa
           </div>
 
           <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
-            <button onClick={save} style={{ flex:1,minWidth:160,padding:14,background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14 }}>💾 ບັນທຶກສູດ / Save recipe</button>
-            <button onClick={()=>printRecipe(edit,calc,cfg,true)} style={{ padding:"14px 18px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13,whiteSpace:"nowrap" }}>🖨️ ພິມ + ຕົ້ນທຶນ</button>
-            <button onClick={()=>printRecipe(edit,calc,cfg,false)} title="ສຳລັບຄົວ — ບໍ່ມີລາຄາ" style={{ padding:"14px 18px",background:"#fff",color:"#1a1a2e",border:"1px solid #e5e7eb",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13,whiteSpace:"nowrap" }}>🖨️ ພິມ SOP (ບໍ່ມີລາຄາ)</button>
-            {edit.id&&<button onClick={()=>{ if(window.confirm(`ລຶບສູດ “${edit.name}”?\n\nDelete this recipe?`)){ onDeleteRecipe(edit.id); setEdit(null); } }} style={{ padding:"14px 20px",background:"#fef2f2",color:"#dc2626",border:"1px solid #fecaca",borderRadius:10,fontWeight:700,cursor:"pointer" }}>🗑️ ລຶບ</button>}
+            <button onClick={save} style={{ flex:1,minWidth:160,padding:14,background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:14 }}>💾 ບັນທຶກສູດ / Save recipe</button>
+            <button onClick={()=>printRecipe(edit,calc,cfg,true)} style={{ padding:"14px 18px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13,whiteSpace:"nowrap" }}>🖨️ ພິມ + ຕົ້ນທຶນ</button>
+            <button onClick={()=>printRecipe(edit,calc,cfg,false)} title="ສຳລັບຄົວ — ບໍ່ມີລາຄາ" style={{ padding:"14px 18px",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13,whiteSpace:"nowrap" }}>🖨️ ພິມ SOP (ບໍ່ມີລາຄາ)</button>
+            {edit.id&&<button onClick={()=>{ if(window.confirm(`ລຶບສູດ “${edit.name}”?\n\nDelete this recipe?`)){ onDeleteRecipe(edit.id); setEdit(null); } }} style={{ padding:"14px 20px",background:"#fef2f2",color:"var(--bad,#dc2626)",border:"1px solid #fecaca",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>🗑️ ລຶບ</button>}
           </div>
         </>
       )}
@@ -2949,11 +3054,11 @@ function OTFields({ e, onChange, inp }) {
   return (
     <div style={{ display:"flex",gap:8,marginTop:8,flexWrap:"wrap" }}>
       <div style={{ flex:"1 1 120px" }}>
-        <div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຊົ່ວໂມງ / Hours <span style={{ color:"#9ca3af" }}>(ບໍ່ບັງຄັບ)</span></div>
+        <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊົ່ວໂມງ / Hours <span style={{ color:"var(--faint,#9ca3af)" }}>(ບໍ່ບັງຄັບ)</span></div>
         <input type="number" min="0" step="0.5" value={e.otHours??""} onChange={ev=>onChange({ otHours: ev.target.value===""?null:Number(ev.target.value) })} placeholder="ເຊັ່ນ 4" style={{ ...inp,fontSize:13 }} />
       </div>
       <div style={{ flex:"2 1 180px" }}>
-        <div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຈຳນວນເງິນທີ່ຈະຈ່າຍ / Amount to pay (₭)</div>
+        <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຈຳນວນເງິນທີ່ຈະຈ່າຍ / Amount to pay (₭)</div>
         <input type="number" min="0" value={e.otAmount??""} onChange={ev=>onChange({ otAmount: ev.target.value===""?null:Number(ev.target.value) })} placeholder="ໃສ່ຍອດລວມ / total for this day" style={{ ...inp,fontSize:13,fontWeight:700 }} />
       </div>
     </div>
@@ -2978,8 +3083,8 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
   const entryFor = (sid,d) => live.find(a=>a.staffId===sid&&a.date===d) || null;
   const workDays = Number(staffCfg.workDays)||STAFF_CFG_DEFAULT.workDays;
 
-  const inp={ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" };
-  const card={ background:"#fff",borderRadius:12,padding:18,border:"1px solid #e5e7eb",marginBottom:16 };
+  const inp={ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box" };
+  const card={ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:16 };
 
   // ── wages for the selected month ──
   const monthRows = activePeople.map(p=>{
@@ -3046,13 +3151,13 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
   };
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <h1 style={{ margin:"0 0 4px",fontSize:22,fontWeight:700 }}>👥 ພະນັກງານ</h1>
-      <div style={{ fontSize:13,color:"#6b7280",marginBottom:16 }}>Staff attendance &amp; wages — {activePeople.length} ຄົນເຮັດວຽກ / active</div>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:16 }}>Staff attendance &amp; wages — {activePeople.length} ຄົນເຮັດວຽກ / active</div>
 
-      <div style={{ display:"flex",gap:4,marginBottom:16,background:"#fff",padding:4,borderRadius:10,width:"fit-content",flexWrap:"wrap" }}>
+      <div style={{ display:"flex",gap:4,marginBottom:16,background:"var(--card,#fff)",padding:4,borderRadius:"calc(10px * var(--r,1))",width:"fit-content",flexWrap:"wrap" }}>
         {[["attend","📋 ບັນທຶກ"],["cal","📅 ປະຕິທິນ"],...(isOwner?[["people","👤 ລາຍຊື່"],["wages","💰 ຄ່າແຮງ"]]:[])].map(([v,l])=>(
-          <button key={v} onClick={()=>setTab(v)} style={{ padding:"8px 14px",borderRadius:8,border:"none",cursor:"pointer",background:tab===v?"#1a1a2e":"transparent",color:tab===v?"#f4d03f":"#374151",fontWeight:tab===v?700:500,fontSize:13 }}>{l}</button>
+          <button key={v} onClick={()=>setTab(v)} style={{ padding:"8px 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:"pointer",background:tab===v?"var(--bar,#1a1a2e)":"transparent",color:tab===v?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontWeight:tab===v?700:500,fontSize:13 }}>{l}</button>
         ))}
       </div>
 
@@ -3062,11 +3167,11 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
           <div style={{ ...card,display:"flex",alignItems:"center",gap:10,flexWrap:"wrap" }}>
             <span style={{ fontSize:13,fontWeight:600 }}>📅 ວັນທີ / Date</span>
             <input type="date" value={day} max={today} onChange={e=>setDay(e.target.value)} style={{ ...inp,width:"auto" }} />
-            <button onClick={()=>setDay(today)} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12,fontWeight:600 }}>ມື້ນີ້ / Today</button>
-            <div style={{ fontSize:11,color:"#9ca3af",flexBasis:"100%",lineHeight:1.5 }}>ບໍ່ຕ້ອງໝາຍຄົນມາເຮັດວຽກ — ໝາຍສະເພາະຄົນຂາດ/ພັກ · Everyone counts as present. Only mark the exceptions.</div>
+            <button onClick={()=>setDay(today)} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12,fontWeight:600 }}>ມື້ນີ້ / Today</button>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",flexBasis:"100%",lineHeight:1.5 }}>ບໍ່ຕ້ອງໝາຍຄົນມາເຮັດວຽກ — ໝາຍສະເພາະຄົນຂາດ/ພັກ · Everyone counts as present. Only mark the exceptions.</div>
           </div>
 
-          {activePeople.length===0 && <div style={{ ...card,textAlign:"center",color:"#9ca3af",fontSize:13 }}>ຍັງບໍ່ມີພະນັກງານ — ເພີ່ມທີ່ແທັບ 👤 ລາຍຊື່<br/>No staff yet — add them in the 👤 list tab.</div>}
+          {activePeople.length===0 && <div style={{ ...card,textAlign:"center",color:"var(--faint,#9ca3af)",fontSize:13 }}>ຍັງບໍ່ມີພະນັກງານ — ເພີ່ມທີ່ແທັບ 👤 ລາຍຊື່<br/>No staff yet — add them in the 👤 list tab.</div>}
 
           {activePeople.map(p=>{
             const e = entryFor(p.id, day);
@@ -3075,15 +3180,15 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
               <div key={p.id} style={{ ...card,marginBottom:10,padding:14,borderLeft:`4px solid ${st?st.color:"#16a34a"}` }}>
                 <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:10 }}>
                   <div>
-                    <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"#6b7280" }}> · {p.nameLao}</span>:null}</div>
-                    <div style={{ fontSize:11,color:"#9ca3af" }}>{p.position||"—"}</div>
+                    <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"var(--mute,#6b7280)" }}> · {p.nameLao}</span>:null}</div>
+                    <div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{p.position||"—"}</div>
                   </div>
-                  <div style={{ fontSize:12,fontWeight:700,color:st?st.color:"#16a34a" }}>{st?`${st.label} / ${st.en}`:"✅ ມາເຮັດວຽກ / Present"}</div>
+                  <div style={{ fontSize:12,fontWeight:700,color:st?st.color:"var(--ok,#16a34a)" }}>{st?`${st.label} / ${st.en}`:"✅ ມາເຮັດວຽກ / Present"}</div>
                 </div>
                 <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
-                  <button onClick={()=>onSetAttendance(p.id,day,null,"")} title="Present" style={{ padding:"9px 12px",borderRadius:8,cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:!st?"#16a34a":"#f3f4f6",color:!st?"#fff":"#374151" }}>✅</button>
+                  <button onClick={()=>onSetAttendance(p.id,day,null,"")} title="Present" style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅</button>
                   {ATT_STATUS.map(s=>(
-                    <button key={s.id} onClick={()=>onSetAttendance(p.id,day,s.id,e&&e.status===s.id?(e.reason||""):"")} title={s.en} style={{ padding:"9px 12px",borderRadius:8,cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"#f3f4f6",color:st&&st.id===s.id?"#fff":"#374151" }}>{s.label.split(" ")[0]}</button>
+                    <button key={s.id} onClick={()=>onSetAttendance(p.id,day,s.id,e&&e.status===s.id?(e.reason||""):"")} title={s.en} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"var(--soft,#f3f4f6)",color:st&&st.id===s.id?"#fff":"var(--ink2,#374151)" }}>{s.label.split(" ")[0]}</button>
                   ))}
                 </div>
                 {st && (
@@ -3104,12 +3209,12 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
           <div style={{ ...card,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap" }}>
             <span style={{ fontSize:13,fontWeight:600 }}>🗓️ ເດືອນ / Month</span>
             <input type="month" value={month} onChange={e=>{setMonth(e.target.value);setCell(null);}} style={{ ...inp,width:"auto" }} />
-            <button onClick={printAttendance} style={{ padding:"9px 14px",borderRadius:8,border:"none",background:"#1a1a2e",color:"#f4d03f",cursor:"pointer",fontSize:13,fontWeight:700 }}>🖨️ ພິມລາຍງານ / Print record</button>
+            <button onClick={printAttendance} style={{ padding:"9px 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",cursor:"pointer",fontSize:13,fontWeight:700 }}>🖨️ ພິມລາຍງານ / Print record</button>
             <div style={{ display:"flex",gap:10,flexWrap:"wrap",flexBasis:"100%",marginTop:4 }}>
-              <span style={{ fontSize:11,color:"#6b7280",display:"flex",alignItems:"center",gap:4 }}><i style={{ width:14,height:14,borderRadius:3,background:"#dcfce7",border:"1px solid #86efac",display:"inline-block" }} /> ມາເຮັດວຽກ / Present</span>
+              <span style={{ fontSize:11,color:"var(--mute,#6b7280)",display:"flex",alignItems:"center",gap:4 }}><i style={{ width:14,height:14,borderRadius:"calc(3px * var(--r,1))",background:"#dcfce7",border:"1px solid #86efac",display:"inline-block" }} /> ມາເຮັດວຽກ / Present</span>
               {ATT_STATUS.map(s=>(
-                <span key={s.id} style={{ fontSize:11,color:"#6b7280",display:"flex",alignItems:"center",gap:4 }}>
-                  <i style={{ width:14,height:14,borderRadius:3,background:s.color,color:"#fff",fontSize:8,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center" }}>{s.short}</i>{s.label}
+                <span key={s.id} style={{ fontSize:11,color:"var(--mute,#6b7280)",display:"flex",alignItems:"center",gap:4 }}>
+                  <i style={{ width:14,height:14,borderRadius:"calc(3px * var(--r,1))",background:s.color,color:"#fff",fontSize:8,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center" }}>{s.short}</i>{s.label}
                 </span>
               ))}
             </div>
@@ -3120,12 +3225,12 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
               <table style={{ borderCollapse:"collapse",fontSize:11 }}>
                 <thead>
                   <tr>
-                    <th style={{ position:"sticky",left:0,background:"#f9fafb",zIndex:2,padding:"8px 10px",textAlign:"left",borderBottom:"1px solid #e5e7eb",borderRight:"1px solid #e5e7eb",minWidth:130,fontSize:12 }}>ພະນັກງານ</th>
+                    <th style={{ position:"sticky",left:0,background:"var(--softer,#f9fafb)",zIndex:2,padding:"8px 10px",textAlign:"left",borderBottom:"1px solid var(--line,#e5e7eb)",borderRight:"1px solid var(--line,#e5e7eb)",minWidth:130,fontSize:12 }}>ພະນັກງານ</th>
                     {monthDays.map(d=>{
                       const dow=new Date(`${month}-${String(d).padStart(2,"0")}T00:00:00`).getDay();
                       const wknd=dow===0;
                       return (
-                        <th key={d} style={{ padding:"4px 0",width:26,minWidth:26,textAlign:"center",borderBottom:"1px solid #e5e7eb",fontWeight:600,color:wknd?"#dc2626":"#6b7280",background:wknd?"#fef2f2":"#f9fafb" }}>
+                        <th key={d} style={{ padding:"4px 0",width:26,minWidth:26,textAlign:"center",borderBottom:"1px solid var(--line,#e5e7eb)",fontWeight:600,color:wknd?"var(--bad,#dc2626)":"var(--mute,#6b7280)",background:wknd?"#fef2f2":"var(--softer,#f9fafb)" }}>
                           <div style={{ fontSize:9,fontWeight:700,opacity:wknd?1:0.65,lineHeight:1.2 }}>{DOW[dow]}</div>
                           <div style={{ lineHeight:1.2 }}>{d}</div>
                         </th>
@@ -3136,9 +3241,9 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                 <tbody>
                   {activePeople.map(p=>(
                     <tr key={p.id}>
-                      <td style={{ position:"sticky",left:0,background:"#fff",zIndex:1,padding:"6px 10px",borderBottom:"1px solid #f3f4f6",borderRight:"1px solid #e5e7eb",whiteSpace:"nowrap",fontSize:12 }}>
+                      <td style={{ position:"sticky",left:0,background:"var(--card,#fff)",zIndex:1,padding:"6px 10px",borderBottom:"1px solid var(--soft,#f3f4f6)",borderRight:"1px solid var(--line,#e5e7eb)",whiteSpace:"nowrap",fontSize:12 }}>
                         <div style={{ fontWeight:600 }}>{p.name}</div>
-                        <div style={{ fontSize:10,color:"#9ca3af" }}>{p.position||"—"}</div>
+                        <div style={{ fontSize:10,color:"var(--faint,#9ca3af)" }}>{p.position||"—"}</div>
                       </td>
                       {monthDays.map(d=>{
                         const date=`${month}-${String(d).padStart(2,"0")}`;
@@ -3146,11 +3251,11 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                         const isSel=cell&&cell.staffId===p.id&&cell.date===date;
                         const future=date>today;
                         return (
-                          <td key={d} style={{ padding:1,borderBottom:"1px solid #f3f4f6",textAlign:"center" }}>
+                          <td key={d} style={{ padding:1,borderBottom:"1px solid var(--soft,#f3f4f6)",textAlign:"center" }}>
                             <button onClick={()=>setCell(isSel?null:{staffId:p.id,date})} title={`${p.name} · ${date}${st?` · ${st.en}`:""}${e&&e.reason?` · ${e.reason}`:""}`}
-                              style={{ width:24,height:24,borderRadius:4,cursor:"pointer",fontSize:8,fontWeight:700,lineHeight:1,padding:0,
-                                border:isSel?"2px solid #1a1a2e":"1px solid transparent",
-                                background:st?st.color:(future?"#f9fafb":"#dcfce7"), color:st?"#fff":"#86efac" }}>
+                              style={{ width:24,height:24,borderRadius:"calc(4px * var(--r,1))",cursor:"pointer",fontSize:8,fontWeight:700,lineHeight:1,padding:0,
+                                border:isSel?"2px solid var(--bar,#1a1a2e)":"1px solid transparent",
+                                background:st?st.color:(future?"var(--softer,#f9fafb)":"#dcfce7"), color:st?"#fff":"#86efac" }}>
                               {st?st.short:""}
                             </button>
                           </td>
@@ -3158,7 +3263,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                       })}
                     </tr>
                   ))}
-                  {activePeople.length===0&&<tr><td colSpan={monthDays.length+1} style={{ padding:24,textAlign:"center",color:"#9ca3af" }}>ຍັງບໍ່ມີພະນັກງານ / No active staff</td></tr>}
+                  {activePeople.length===0&&<tr><td colSpan={monthDays.length+1} style={{ padding:24,textAlign:"center",color:"var(--faint,#9ca3af)" }}>ຍັງບໍ່ມີພະນັກງານ / No active staff</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -3169,15 +3274,15 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
             const p=activePeople.find(x=>x.id===cell.staffId); if(!p) return null;
             const e=entryFor(cell.staffId,cell.date), st=e?attInfo(e.status):null;
             return (
-              <div style={{ ...card,border:"2px solid #1a1a2e" }}>
+              <div style={{ ...card,border:"2px solid var(--bar,#1a1a2e)" }}>
                 <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8,marginBottom:10 }}>
                   <div style={{ fontSize:14,fontWeight:700 }}>{p.name} · {cell.date}</div>
-                  <button onClick={()=>setCell(null)} style={{ padding:"4px 10px",borderRadius:6,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12 }}>✕ ປິດ</button>
+                  <button onClick={()=>setCell(null)} style={{ padding:"4px 10px",borderRadius:"calc(6px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✕ ປິດ</button>
                 </div>
                 <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
-                  <button onClick={()=>onSetAttendance(p.id,cell.date,null,"")} style={{ padding:"9px 12px",borderRadius:8,cursor:"pointer",fontSize:12,fontWeight:700,border:"none",background:!st?"#16a34a":"#f3f4f6",color:!st?"#fff":"#374151" }}>✅ ມາເຮັດວຽກ</button>
+                  <button onClick={()=>onSetAttendance(p.id,cell.date,null,"")} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅ ມາເຮັດວຽກ</button>
                   {ATT_STATUS.map(s=>(
-                    <button key={s.id} onClick={()=>onSetAttendance(p.id,cell.date,s.id,e&&e.status===s.id?(e.reason||""):"")} style={{ padding:"9px 12px",borderRadius:8,cursor:"pointer",fontSize:12,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"#f3f4f6",color:st&&st.id===s.id?"#fff":"#374151" }}>{s.label}</button>
+                    <button key={s.id} onClick={()=>onSetAttendance(p.id,cell.date,s.id,e&&e.status===s.id?(e.reason||""):"")} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"var(--soft,#f3f4f6)",color:st&&st.id===s.id?"#fff":"var(--ink2,#374151)" }}>{s.label}</button>
                   ))}
                 </div>
                 {st&&<input value={e.reason||""} onChange={ev=>onSetAttendance(p.id,cell.date,e.status,ev.target.value)} placeholder={st.ot?"ເຫດຜົນ ເຊັ່ນ ວັນອາທິດ/ວັນພັກ · Reason e.g. Sunday / holiday":"ເຫດຜົນ / Reason (optional)"} style={{ ...inp,marginTop:10,fontSize:13 }} />}
@@ -3192,30 +3297,30 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
       {tab==="people"&&isOwner&&(
         <>
           <div style={{ display:"flex",justifyContent:"flex-end",marginBottom:12 }}>
-            <button onClick={()=>setEdit({...blank})} style={{ padding:"10px 18px",background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມພະນັກງານ</button>
+            <button onClick={()=>setEdit({...blank})} style={{ padding:"10px 18px",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມພະນັກງານ</button>
           </div>
 
           {edit && (
-            <div style={{ ...card,border:"2px solid #f4d03f" }}>
+            <div style={{ ...card,border:"2px solid var(--hi,#f4d03f)" }}>
               <div style={{ fontSize:14,fontWeight:700,marginBottom:12 }}>{edit.id?"ແກ້ໄຂ / Edit":"ເພີ່ມໃໝ່ / New staff"}</div>
               <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(160px,1fr))",gap:10 }}>
-                <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຊື່ / Name *</div><input value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})} style={inp} /></div>
-                <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຊື່ລາວ / Lao name</div><input value={edit.nameLao} onChange={e=>setEdit({...edit,nameLao:e.target.value})} style={inp} /></div>
-                <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຕຳແໜ່ງ / Position</div><input value={edit.position} onChange={e=>setEdit({...edit,position:e.target.value})} style={inp} /></div>
-                <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ປະເພດຄ່າຈ້າງ / Pay type</div>
+                <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊື່ / Name *</div><input value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})} style={inp} /></div>
+                <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊື່ລາວ / Lao name</div><input value={edit.nameLao} onChange={e=>setEdit({...edit,nameLao:e.target.value})} style={inp} /></div>
+                <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຕຳແໜ່ງ / Position</div><input value={edit.position} onChange={e=>setEdit({...edit,position:e.target.value})} style={inp} /></div>
+                <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ປະເພດຄ່າຈ້າງ / Pay type</div>
                   <select value={edit.payType} onChange={e=>setEdit({...edit,payType:e.target.value})} style={inp}>{PAY_TYPES.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></div>
-                <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>{edit.payType==="monthly"?"ເງິນເດືອນ / Salary":edit.payType==="daily"?"ຕໍ່ວັນ / Per day":"ຕໍ່ຊົ່ວໂມງ / Per hour"} (₭) *</div>
+                <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>{edit.payType==="monthly"?"ເງິນເດືອນ / Salary":edit.payType==="daily"?"ຕໍ່ວັນ / Per day":"ຕໍ່ຊົ່ວໂມງ / Per hour"} (₭) *</div>
                   <input type="number" value={edit.rate} onChange={e=>setEdit({...edit,rate:e.target.value})} style={inp} /></div>
                 {edit.payType==="hourly"&&(
-                  <div><div style={{ fontSize:11,color:"#6b7280",marginBottom:4 }}>ຊົ່ວໂມງ/ວັນ / Hours per day</div><input type="number" value={edit.dailyHours} onChange={e=>setEdit({...edit,dailyHours:e.target.value})} style={inp} /></div>
+                  <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊົ່ວໂມງ/ວັນ / Hours per day</div><input type="number" value={edit.dailyHours} onChange={e=>setEdit({...edit,dailyHours:e.target.value})} style={inp} /></div>
                 )}
               </div>
               <label style={{ display:"flex",alignItems:"center",gap:8,marginTop:12,fontSize:13,cursor:"pointer" }}>
                 <input type="checkbox" checked={edit.active} onChange={e=>setEdit({...edit,active:e.target.checked})} /> ຍັງເຮັດວຽກຢູ່ / Currently employed
               </label>
               <div style={{ display:"flex",gap:8,marginTop:14 }}>
-                <button onClick={saveStaff} style={{ flex:1,padding:12,background:"#16a34a",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>ບັນທຶກ / Save</button>
-                <button onClick={()=>setEdit(null)} style={{ padding:"12px 18px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,cursor:"pointer",fontWeight:600 }}>ຍົກເລີກ</button>
+                <button onClick={saveStaff} style={{ flex:1,padding:12,background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ / Save</button>
+                <button onClick={()=>setEdit(null)} style={{ padding:"12px 18px",background:"var(--card,#fff)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontWeight:600 }}>ຍົກເລີກ</button>
               </div>
             </div>
           )}
@@ -3223,12 +3328,12 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
           {people.map(p=>(
             <div key={p.id} style={{ ...card,marginBottom:10,padding:14,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",opacity:p.active?1:0.55 }}>
               <div>
-                <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"#6b7280" }}> · {p.nameLao}</span>:null}{!p.active&&<span style={{ fontSize:11,color:"#dc2626",marginLeft:8 }}>ອອກແລ້ວ / inactive</span>}</div>
-                <div style={{ fontSize:11,color:"#9ca3af",marginTop:2 }}>{p.position||"—"} · {(PAY_TYPES.find(t=>t.id===p.payType)||PAY_TYPES[0]).label} · {formatKip(p.rate)}{p.payType==="hourly"?"/ຊມ":p.payType==="daily"?"/ວັນ":"/ເດືອນ"}</div>
+                <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"var(--mute,#6b7280)" }}> · {p.nameLao}</span>:null}{!p.active&&<span style={{ fontSize:11,color:"var(--bad,#dc2626)",marginLeft:8 }}>ອອກແລ້ວ / inactive</span>}</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:2 }}>{p.position||"—"} · {(PAY_TYPES.find(t=>t.id===p.payType)||PAY_TYPES[0]).label} · {formatKip(p.rate)}{p.payType==="hourly"?"/ຊມ":p.payType==="daily"?"/ວັນ":"/ເດືອນ"}</div>
               </div>
               <div style={{ display:"flex",gap:6 }}>
-                <button onClick={()=>setEdit({...p,rate:String(p.rate)})} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12 }}>✏️</button>
-                {role==="owner"&&<button onClick={()=>{ if(window.confirm(`ລຶບ ${p.name} ຖາວອນ? ປະຫວັດການມາເຮັດວຽກຈະຫາຍໄປນຳ.\n\nPermanently remove ${p.name}? Their attendance history goes too.\n\nTip: untick "Currently employed" instead to keep the records.`)) onDeleteStaff(p.id); }} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",cursor:"pointer",fontSize:12 }}>🗑️</button>}
+                <button onClick={()=>setEdit({...p,rate:String(p.rate)})} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✏️</button>
+                {role==="owner"&&<button onClick={()=>{ if(window.confirm(`ລຶບ ${p.name} ຖາວອນ? ປະຫວັດການມາເຮັດວຽກຈະຫາຍໄປນຳ.\n\nPermanently remove ${p.name}? Their attendance history goes too.\n\nTip: untick "Currently employed" instead to keep the records.`)) onDeleteStaff(p.id); }} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid #fecaca",background:"#fef2f2",color:"var(--bad,#dc2626)",cursor:"pointer",fontSize:12 }}>🗑️</button>}
               </div>
             </div>
           ))}
@@ -3243,36 +3348,36 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
             <input type="month" value={month} onChange={e=>setMonth(e.target.value)} style={{ ...inp,width:"auto" }} />
             <span style={{ fontSize:13,fontWeight:600,marginLeft:8 }}>ວັນເຮັດວຽກ/ເດືອນ</span>
             <input type="number" min="1" max="31" value={workDays} onChange={e=>onSaveCfg({...staffCfg,workDays:Number(e.target.value)||26})} style={{ ...inp,width:80 }} />
-            <button onClick={printAttendance} style={{ padding:"9px 14px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12,fontWeight:700 }}>🖨️ ພິມລາຍງານ / Print</button>
-            <div style={{ fontSize:11,color:"#9ca3af",flexBasis:"100%",lineHeight:1.5 }}>ຫັກເງິນຂາດງານ = ເງິນເດືອນ ÷ {workDays} ຕໍ່ມື້ · Unpaid days deduct salary ÷ {workDays}. Paid leave, sick leave and late lose nothing.</div>
+            <button onClick={printAttendance} style={{ padding:"9px 14px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12,fontWeight:700 }}>🖨️ ພິມລາຍງານ / Print</button>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",flexBasis:"100%",lineHeight:1.5 }}>ຫັກເງິນຂາດງານ = ເງິນເດືອນ ÷ {workDays} ຕໍ່ມື້ · Unpaid days deduct salary ÷ {workDays}. Paid leave, sick leave and late lose nothing.</div>
           </div>
 
           <div style={{ ...card,padding:0,overflow:"hidden" }}>
             <div style={{ overflowX:"auto" }}>
               <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13,minWidth:560 }}>
-                <thead><tr style={{ background:"#f9fafb" }}>
+                <thead><tr style={{ background:"var(--softer,#f9fafb)" }}>
                   
   {["ພະນັກງານ / Staff","ປະເພດ","ຂາດ/ພັກ","ຫັກ / Deduction","OT","ຈ່າຍ / Pay"].map((h,i)=>(
-                    <th key={h} style={{ padding:"10px 12px",textAlign:i>2?"right":"left",fontWeight:700,borderBottom:"1px solid #e5e7eb",whiteSpace:"nowrap" }}>{h}</th>
+                    <th key={h} style={{ padding:"10px 12px",textAlign:i>2?"right":"left",fontWeight:700,borderBottom:"1px solid var(--line,#e5e7eb)",whiteSpace:"nowrap" }}>{h}</th>
                   ))}
                 </tr></thead>
                 <tbody>
                   {monthRows.map(r=>(
-                    <tr key={r.p.id} style={{ borderBottom:"1px solid #f3f4f6" }}>
-                      <td style={{ padding:"10px 12px" }}><div style={{ fontWeight:600 }}>{r.p.name}</div><div style={{ fontSize:11,color:"#9ca3af" }}>{r.p.position||"—"}</div></td>
-                      <td style={{ padding:"10px 12px",fontSize:11,color:"#6b7280" }}>{r.p.payType==="monthly"?"ເດືອນ":r.p.payType==="daily"?"ວັນ":"ຊົ່ວໂມງ"}<div style={{ color:"#9ca3af" }}>{formatKip(r.p.rate)}</div></td>
+                    <tr key={r.p.id} style={{ borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
+                      <td style={{ padding:"10px 12px" }}><div style={{ fontWeight:600 }}>{r.p.name}</div><div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{r.p.position||"—"}</div></td>
+                      <td style={{ padding:"10px 12px",fontSize:11,color:"var(--mute,#6b7280)" }}>{r.p.payType==="monthly"?"ເດືອນ":r.p.payType==="daily"?"ວັນ":"ຊົ່ວໂມງ"}<div style={{ color:"var(--faint,#9ca3af)" }}>{formatKip(r.p.rate)}</div></td>
                       <td style={{ padding:"10px 12px",fontSize:11 }}>
-                        {Object.keys(r.counts).length===0 ? <span style={{ color:"#16a34a" }}>ຄົບ / full</span> :
+                        {Object.keys(r.counts).length===0 ? <span style={{ color:"var(--ok,#16a34a)" }}>ຄົບ / full</span> :
                           Object.entries(r.counts).map(([k,n])=>{ const s=attInfo(k); return <span key={k} style={{ display:"inline-block",marginRight:6,color:s.color,whiteSpace:"nowrap" }}>{s.label.split(" ")[0]}{n}</span>; })}
                       </td>
-                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.deduction>0?"#dc2626":"#9ca3af",whiteSpace:"nowrap" }}>{r.deduction>0?"−"+formatKip(Math.round(r.deduction)):"—"}</td>
-                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.ot>0?"#2563eb":"#9ca3af",whiteSpace:"nowrap" }}>{r.ot>0?"+"+formatKip(Math.round(r.ot)):"—"}{r.ot>0&&r.otHours>0?<div style={{ fontSize:10,color:"#9ca3af" }}>{r.otHours}h</div>:null}</td>
+                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.deduction>0?"var(--bad,#dc2626)":"var(--faint,#9ca3af)",whiteSpace:"nowrap" }}>{r.deduction>0?"−"+formatKip(Math.round(r.deduction)):"—"}</td>
+                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.ot>0?"#2563eb":"var(--faint,#9ca3af)",whiteSpace:"nowrap" }}>{r.ot>0?"+"+formatKip(Math.round(r.ot)):"—"}{r.ot>0&&r.otHours>0?<div style={{ fontSize:10,color:"var(--faint,#9ca3af)" }}>{r.otHours}h</div>:null}</td>
                       <td style={{ padding:"10px 12px",textAlign:"right",fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(r.amount)}</td>
                     </tr>
                   ))}
-                  {monthRows.length===0&&<tr><td colSpan={6} style={{ padding:24,textAlign:"center",color:"#9ca3af" }}>ຍັງບໍ່ມີພະນັກງານ / No active staff</td></tr>}
+                  {monthRows.length===0&&<tr><td colSpan={6} style={{ padding:24,textAlign:"center",color:"var(--faint,#9ca3af)" }}>ຍັງບໍ່ມີພະນັກງານ / No active staff</td></tr>}
                 </tbody>
-                <tfoot><tr style={{ background:"#1a1a2e",color:"#f4d03f" }}>
+                <tfoot><tr style={{ background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)" }}>
                   <td colSpan={5} style={{ padding:"12px",fontWeight:700 }}>ລວມຄ່າແຮງ / Total wages — {month}</td>
                   <td style={{ padding:"12px",textAlign:"right",fontWeight:700,fontSize:15,whiteSpace:"nowrap" }}>{formatKip(wageTotal)}</td>
                 </tr></tfoot>
@@ -3283,18 +3388,18 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
           {role==="owner" ? (
             <div style={card}>
               <div style={{ fontSize:13,fontWeight:700,marginBottom:6 }}>📒 ສົ່ງໄປບັນຊີ / Post to accounts</div>
-              <div style={{ fontSize:11,color:"#6b7280",marginBottom:12,lineHeight:1.6 }}>
+              <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:12,lineHeight:1.6 }}>
                 ສ້າງລາຍຈ່າຍ 1 ແຖວ ໃນໝວດ 👥 ເງິນເດືອນ ສຳລັບເດືອນ {month}. ກົດຊ້ຳຈະອັບເດດແຖວເກົ່າ ບໍ່ເພີ່ມໃໝ່.<br/>
                 Creates one expense row in 👥 ເງິນເດືອນ for {month}. Posting again updates that same row instead of adding a duplicate.
               </div>
-              {posted && <div style={{ fontSize:12,color:"#166534",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"8px 10px",marginBottom:10 }}>✓ ສົ່ງແລ້ວ / Posted: {formatKip(posted.amount)}{posted.amount!==wageTotal?` — ຕົວເລກປ່ຽນເປັນ ${formatKip(wageTotal)}, ກົດອີກຄັ້ງເພື່ອອັບເດດ / total changed, post again to update`:""}</div>}
+              {posted && <div style={{ fontSize:12,color:"#166534",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:"calc(8px * var(--r,1))",padding:"8px 10px",marginBottom:10 }}>✓ ສົ່ງແລ້ວ / Posted: {formatKip(posted.amount)}{posted.amount!==wageTotal?` — ຕົວເລກປ່ຽນເປັນ ${formatKip(wageTotal)}, ກົດອີກຄັ້ງເພື່ອອັບເດດ / total changed, post again to update`:""}</div>}
               <button disabled={wageTotal<=0} onClick={()=>{ if(window.confirm(`ສົ່ງ ${formatKip(wageTotal)} ໄປບັນຊີເດືອນ ${month}?\n\nPost ${formatKip(wageTotal)} to ${month} expenses as staff wages?`)) onPostWages(month,wageTotal); }}
-                style={{ width:"100%",padding:14,background:wageTotal>0?"#1a1a2e":"#e5e7eb",color:wageTotal>0?"#f4d03f":"#9ca3af",border:"none",borderRadius:10,fontWeight:700,cursor:wageTotal>0?"pointer":"default",fontSize:14 }}>
+                style={{ width:"100%",padding:14,background:wageTotal>0?"var(--bar,#1a1a2e)":"var(--line,#e5e7eb)",color:wageTotal>0?"var(--gold,#f4d03f)":"var(--faint,#9ca3af)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:wageTotal>0?"pointer":"default",fontSize:14 }}>
                 {posted?"🔄 ອັບເດດບັນຊີ / Update accounts":"📒 ສົ່ງໄປບັນຊີ / Post to accounts"}
               </button>
             </div>
           ) : (
-            <div style={{ ...card,fontSize:12,color:"#6b7280" }}>ສະເພາະເຈົ້າຂອງທີ່ສົ່ງເຂົ້າບັນຊີໄດ້ · Only the owner can post wages to the accounts.</div>
+            <div style={{ ...card,fontSize:12,color:"var(--mute,#6b7280)" }}>ສະເພາະເຈົ້າຂອງທີ່ສົ່ງເຂົ້າບັນຊີໄດ້ · Only the owner can post wages to the accounts.</div>
           )}
         </>
       )}
@@ -3345,71 +3450,71 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
   monthExp.forEach(e=>{const c=allCats.find(x=>x.id===e.category);const key=c?.id||"other";if(!byCat[key])byCat[key]={...c,items:[],total:0,type:e.type};byCat[key].items.push(e);byCat[key].total+=e.amount;});
   const sortedCats=Object.values(byCat).sort((a,b)=>b.total-a.total);
   const totalExpAll=sortedCats.reduce((s,c)=>s+c.total,0);
-  const inpStyle={width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box"};
+  const inpStyle={width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box"};
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20 }}>
-        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📒 ບັນຊີ</h1><div style={{ fontSize:13,color:"#6b7280" }}>Income Statement</div></div>
+        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📒 ບັນຊີ</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>Income Statement</div></div>
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
           <EyeToggle masked={masked} onToggle={onToggleNumbers} />
-          <input type="month" value={sel} onChange={e=>setSel(e.target.value)} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14 }} />
+          <input type="month" value={sel} onChange={e=>setSel(e.target.value)} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14 }} />
         </div>
       </div>
-      <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb",marginBottom:16 }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)",marginBottom:16 }}>
         <div style={{ fontSize:15,fontWeight:700,marginBottom:14 }}>📊 ລາຍງານ {sel}</div>
         {[
-          {label:"💰 ລາຍຮັບ (Revenue)",val:revenue,color:"#16a34a",extra:`${monthSales.length} ໃບ`},
-          {label:"− COGS (ວັດຖຸດິບ + ບັນຈຸພັນ)",val:cogs,color:"#dc2626",indent:16},
-          {label:"= ກຳໄລຂັ້ນຕົ້ນ",val:grossProfit,color:"#0891b2",bold:true,extra:`${gm.toFixed(1)}%`,sep:true},
-          {label:"− ຄ່າໃຊ້ຈ່າຍຄົງທີ່",val:fixedTotal,color:"#dc2626",indent:16},
-          {label:"− ຄ່າໃຊ້ຈ່າຍແປຜັນອື່ນ",val:varNonCogs,color:"#dc2626",indent:16},
-          ...(dlCommission>0?[{label:"− ຄ່າຄອມແອັບສົ່ງ",val:dlCommission,color:"#dc2626",indent:16}]:[]),
-          {label:"= ກຳໄລສຸດທິ",val:netIncome,color:netIncome>=0?"#7c3aed":"#dc2626",big:true,extra:`${nm.toFixed(1)}%`,sep2:true},
+          {label:"💰 ລາຍຮັບ (Revenue)",val:revenue,color:"var(--ok,#16a34a)",extra:`${monthSales.length} ໃບ`},
+          {label:"− COGS (ວັດຖຸດິບ + ບັນຈຸພັນ)",val:cogs,color:"var(--bad,#dc2626)",indent:16},
+          {label:"= ກຳໄລຂັ້ນຕົ້ນ",val:grossProfit,color:"var(--cyan,#0891b2)",bold:true,extra:`${gm.toFixed(1)}%`,sep:true},
+          {label:"− ຄ່າໃຊ້ຈ່າຍຄົງທີ່",val:fixedTotal,color:"var(--bad,#dc2626)",indent:16},
+          {label:"− ຄ່າໃຊ້ຈ່າຍແປຜັນອື່ນ",val:varNonCogs,color:"var(--bad,#dc2626)",indent:16},
+          ...(dlCommission>0?[{label:"− ຄ່າຄອມແອັບສົ່ງ",val:dlCommission,color:"var(--bad,#dc2626)",indent:16}]:[]),
+          {label:"= ກຳໄລສຸດທິ",val:netIncome,color:netIncome>=0?"var(--price,#7c3aed)":"var(--bad,#dc2626)",big:true,extra:`${nm.toFixed(1)}%`,sep2:true},
         ].map((r,i)=>(
-          <div key={i} style={{ display:"flex",justifyContent:"space-between",padding:r.big?"14px 0":"7px 0",borderTop:r.big?"2px solid #1a1a2e":r.sep||r.sep2?"1px solid #d1d5db":"1px solid #f3f4f6",paddingLeft:r.indent||0 }}>
+          <div key={i} style={{ display:"flex",justifyContent:"space-between",padding:r.big?"14px 0":"7px 0",borderTop:r.big?"2px solid var(--bar,#1a1a2e)":r.sep||r.sep2?"1px solid var(--line2,#d1d5db)":"1px solid var(--soft,#f3f4f6)",paddingLeft:r.indent||0 }}>
             <span style={{ fontSize:r.big?15:13,fontWeight:r.big||r.bold?700:500 }}>{r.label}</span>
             <span style={{ display:"flex",gap:8,alignItems:"center" }}>
-              {r.extra&&<span style={{ fontSize:11,color:"#6b7280",background:"#f3f4f6",padding:"2px 6px",borderRadius:4 }}>{r.extra}</span>}
+              {r.extra&&<span style={{ fontSize:11,color:"var(--mute,#6b7280)",background:"var(--soft,#f3f4f6)",padding:"2px 6px",borderRadius:4 }}>{r.extra}</span>}
               <span style={{ fontSize:r.big?18:14,fontWeight:700,color:r.color }}>{K(r.val)}</span>
             </span>
           </div>
         ))}
       </div>
       <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,marginBottom:16 }}>
-        <div style={{ background:"#fff",borderRadius:12,padding:16,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14,fontWeight:600,marginBottom:14 }}>➕ ເພີ່ມລາຍຈ່າຍ</div>
           <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:10 }}>
-            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})} style={{ padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:13 }}>
+            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13 }}>
               <option value="fixed">🏠 ຄົງທີ່</option><option value="variable">📦 ແປຜັນ</option>
             </select>
-            <select value={form.category} onChange={e=>setForm({...form,category:e.target.value})} style={{ padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }}>
+            <select value={form.category} onChange={e=>setForm({...form,category:e.target.value})} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }}>
               {EXPENSE_CATS[form.type].map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
           </div>
           {[["ຊື່ (EN)","name","text"],["ຊື່ (ລາວ)","nameLao","text"],["🏪 ຜູ້ສະໜອງ / Supplier","supplier","text"],["ຈຳນວນ (₭)","amount","number"]].map(([l,k,t])=>(
             <div key={k} style={{ marginBottom:10 }}>
-              <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>{l}</div>
+              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>{l}</div>
               <input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={inpStyle} />
             </div>
           ))}
           <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:12 }}>
             <div>
-              <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>📅 ວັນທີ / Date</div>
+              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>📅 ວັນທີ / Date</div>
               {/* Changing the date moves the month with it; the month can still be
                   overridden afterwards for an invoice booked to another month. */}
               <input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value,month:(e.target.value||"").slice(0,7)||form.month})} style={inpStyle} />
             </div>
             <div>
-              <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ເດືອນ / Month</div>
+              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ເດືອນ / Month</div>
               <input type="month" value={form.month} onChange={e=>setForm({...form,month:e.target.value})} style={inpStyle} />
             </div>
           </div>
-          <button onClick={saveExp} style={{ width:"100%",padding:10,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
+          <button onClick={saveExp} style={{ width:"100%",padding:10,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
         </div>
-        <div style={{ background:"#fff",borderRadius:12,padding:16,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14,fontWeight:600,marginBottom:14 }}>📊 ໝວດໝູ່</div>
-          {sortedCats.length===0?<div style={{ color:"#9ca3af",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:
+          {sortedCats.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:
             <div style={{ maxHeight:340,overflowY:"auto" }}>
               {sortedCats.map(c=>{
                 const pct=totalExpAll>0?(c.total/totalExpAll*100):0;
@@ -3417,13 +3522,13 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
                 return(
                   <div key={c.id} style={{ marginBottom:12 }}>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}>
-                      <span style={{ fontSize:12,fontWeight:600 }}>{c.label}{isCogs&&<span style={{ marginLeft:4,fontSize:9,background:"#fef3c7",color:"#d97706",padding:"1px 4px",borderRadius:3 }}>COGS</span>}</span>
-                      <span style={{ fontSize:12,fontWeight:700,color:"#dc2626" }}>{K(c.total)}</span>
+                      <span style={{ fontSize:12,fontWeight:600 }}>{c.label}{isCogs&&<span style={{ marginLeft:4,fontSize:9,background:"#fef3c7",color:"var(--amber,#d97706)",padding:"1px 4px",borderRadius:3 }}>COGS</span>}</span>
+                      <span style={{ fontSize:12,fontWeight:700,color:"var(--bad,#dc2626)" }}>{K(c.total)}</span>
                     </div>
-                    <div style={{ height:5,background:"#f3f4f6",borderRadius:3,overflow:"hidden",marginBottom:3 }}>
-                      <div style={{ height:"100%",width:`${pct}%`,background:c.type==="fixed"?"#7c3aed":isCogs?"#d97706":"#ea580c" }} />
+                    <div style={{ height:5,background:"var(--soft,#f3f4f6)",borderRadius:"calc(3px * var(--r,1))",overflow:"hidden",marginBottom:3 }}>
+                      <div style={{ height:"100%",width:`${pct}%`,background:c.type==="fixed"?"var(--price,#7c3aed)":isCogs?"var(--amber,#d97706)":"var(--warn,#ea580c)" }} />
                     </div>
-                    <div style={{ fontSize:10,color:"#6b7280" }}>{pct.toFixed(1)}% · {c.items.length} ລາຍ</div>
+                    <div style={{ fontSize:10,color:"var(--mute,#6b7280)" }}>{pct.toFixed(1)}% · {c.items.length} ລາຍ</div>
                   </div>
                 );
               })}
@@ -3431,22 +3536,22 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
           }
         </div>
       </div>
-      <div style={{ background:"#fff",borderRadius:12,padding:16,border:"1px solid #e5e7eb" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
         <div style={{ fontSize:14,fontWeight:600,marginBottom:12 }}>📋 ລາຍຈ່າຍທັງໝົດ</div>
         <div style={{ maxHeight:300,overflowY:"auto" }}>
-          {monthExp.length===0?<div style={{ color:"#9ca3af",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:monthExp.map(e=>{
+          {monthExp.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:monthExp.map(e=>{
             const cat=allCats.find(c=>c.id===e.category);
             return(
-              <div key={e.id} style={{ display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderBottom:"1px solid #f3f4f6" }}>
-                <span style={{ fontSize:10,padding:"2px 6px",borderRadius:4,background:e.type==="fixed"?"#ede9fe":"#fef3c7",color:e.type==="fixed"?"#7c3aed":"#d97706" }}>{e.type==="fixed"?"ຄົງ":"ແປ"}</span>
-                <span style={{ fontSize:11,color:"#6b7280",minWidth:80 }}>{cat?.label}</span>
-                <span style={{ fontSize:11,color:"#9ca3af",minWidth:52,whiteSpace:"nowrap" }}>{e.date?fmtDate(e.date):"—"}</span>
+              <div key={e.id} style={{ display:"flex",alignItems:"center",gap:8,padding:"8px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
+                <span style={{ fontSize:10,padding:"2px 6px",borderRadius:"calc(4px * var(--r,1))",background:e.type==="fixed"?"var(--price-soft,#ede9fe)":"#fef3c7",color:e.type==="fixed"?"var(--price,#7c3aed)":"var(--amber,#d97706)" }}>{e.type==="fixed"?"ຄົງ":"ແປ"}</span>
+                <span style={{ fontSize:11,color:"var(--mute,#6b7280)",minWidth:80 }}>{cat?.label}</span>
+                <span style={{ fontSize:11,color:"var(--faint,#9ca3af)",minWidth:52,whiteSpace:"nowrap" }}>{e.date?fmtDate(e.date):"—"}</span>
                 <div style={{ flex:1 }}>
                   <div style={{ fontSize:13,fontWeight:600 }}>{e.name}</div>
-                  {(e.nameLao||e.supplier)&&<div style={{ fontSize:11,color:"#6b7280" }}>{e.nameLao}{e.nameLao&&e.supplier?" · ":""}{e.supplier?`🏪 ${e.supplier}`:""}</div>}
+                  {(e.nameLao||e.supplier)&&<div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{e.nameLao}{e.nameLao&&e.supplier?" · ":""}{e.supplier?`🏪 ${e.supplier}`:""}</div>}
                 </div>
-                <span style={{ fontSize:13,fontWeight:700,color:"#dc2626" }}>{K(e.amount)}</span>
-                <button onClick={()=>delExp(e.id)} style={{ padding:"4px 8px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>✕</button>
+                <span style={{ fontSize:13,fontWeight:700,color:"var(--bad,#dc2626)" }}>{K(e.amount)}</span>
+                <button onClick={()=>delExp(e.id)} style={{ padding:"4px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>✕</button>
               </div>
             );
           })}
@@ -3579,25 +3684,25 @@ function SalesHistoryView({ sales, setSales, shopInfo, role, byWho = "" }) {
   };
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10 }}>
-        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>🧾 ປະຫວັດການຂາຍ</h1><div style={{ fontSize:13,color:"#6b7280" }}>{todayOnly?"ມື້ນີ້ · ":""}{pool.length} ໃບ</div></div>
+        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>🧾 ປະຫວັດການຂາຍ</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{todayOnly?"ມື້ນີ້ · ":""}{pool.length} ໃບ</div></div>
         <div style={{ display:"flex",gap:8 }}>
-          <button onClick={syncNow} style={{ padding:"9px 14px",background:"#fff",color:"#2563eb",border:"1px solid #bfdbfe",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13 }}>🔄 Sync now</button>
-          {!todayOnly&&<button onClick={printHistory} style={{ padding:"9px 16px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13 }}>🖨️ ພິມ / Print</button>}
+          <button onClick={syncNow} style={{ padding:"9px 14px",background:"var(--card,#fff)",color:"#2563eb",border:"1px solid #bfdbfe",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>🔄 Sync now</button>
+          {!todayOnly&&<button onClick={printHistory} style={{ padding:"9px 16px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>🖨️ ພິມ / Print</button>}
         </div>
       </div>
-      {syncMsg&&<div style={{ background:"#eff6ff",color:"#1d4ed8",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px",fontSize:13,marginBottom:12 }}>{syncMsg}</div>}
+      {syncMsg&&<div style={{ background:"#eff6ff",color:"#1d4ed8",border:"1px solid #bfdbfe",borderRadius:"calc(8px * var(--r,1))",padding:"8px 12px",fontSize:13,marginBottom:12 }}>{syncMsg}</div>}
 
       {/* Search & Date Filters */}
       <div style={{ display:"flex",gap:8,alignItems:"center",marginBottom:20,flexWrap:"wrap" }}>
-        <input placeholder="🔍 ຄົ້ນຫາ ບິນ / ສິນຄ້າ / ຊື່ລູກຄ້າ..." value={search} onChange={e=>setSearch(e.target.value)} style={{ padding:"8px 14px",borderRadius:20,border:"1px solid #e5e7eb",fontSize:13,flex:1,minWidth:200 }} />
+        <input placeholder="🔍 ຄົ້ນຫາ ບິນ / ສິນຄ້າ / ຊື່ລູກຄ້າ..." value={search} onChange={e=>setSearch(e.target.value)} style={{ padding:"8px 14px",borderRadius:"calc(20px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13,flex:1,minWidth:200 }} />
         <div style={{ display:todayOnly?"none":"flex",gap:6,alignItems:"center",flexWrap:"wrap" }}>
-          <label style={{ fontSize:12,color:"#6b7280",whiteSpace:"nowrap" }}>ວັນທີ່ເລີ່ມ:</label>
-          <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} style={{ padding:"6px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }} />
-          <label style={{ fontSize:12,color:"#6b7280",whiteSpace:"nowrap" }}>ວັນທີ່ສິ້ນ:</label>
-          <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} style={{ padding:"6px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }} />
-          {(dateFrom||dateTo)&&<button onClick={()=>{setDateFrom("");setDateTo("");}} style={{ padding:"6px 10px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fee2e2",color:"#dc2626",cursor:"pointer",fontSize:11,fontWeight:600 }}>ລຶບກັ່ນ</button>}
+          <label style={{ fontSize:12,color:"var(--mute,#6b7280)",whiteSpace:"nowrap" }}>ວັນທີ່ເລີ່ມ:</label>
+          <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} style={{ padding:"6px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }} />
+          <label style={{ fontSize:12,color:"var(--mute,#6b7280)",whiteSpace:"nowrap" }}>ວັນທີ່ສິ້ນ:</label>
+          <input type="date" value={dateTo} onChange={e=>setDateTo(e.target.value)} style={{ padding:"6px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }} />
+          {(dateFrom||dateTo)&&<button onClick={()=>{setDateFrom("");setDateTo("");}} style={{ padding:"6px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"#fee2e2",color:"var(--bad,#dc2626)",cursor:"pointer",fontSize:11,fontWeight:600 }}>ລຶບກັ່ນ</button>}
         </div>
       </div>
 
@@ -3605,68 +3710,68 @@ function SalesHistoryView({ sales, setSales, shopInfo, role, byWho = "" }) {
       <div style={{ display:"flex",gap:6,marginBottom:16,flexWrap:"wrap" }}>
         {STATUS_CHIPS.map(([v,l])=>(
           <button key={v} onClick={()=>setStatusFilter(v)} style={{
-            padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",fontSize:12,fontWeight:statusFilter===v?700:500,whiteSpace:"nowrap",
-            background:statusFilter===v?"#1a1a2e":"#fff",color:statusFilter===v?"#f4d03f":"#374151"
+            padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",fontSize:12,fontWeight:statusFilter===v?700:500,whiteSpace:"nowrap",
+            background:statusFilter===v?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:statusFilter===v?"var(--gold,#f4d03f)":"var(--ink2,#374151)"
           }}>{l}</button>
         ))}
         <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:10 }}>
-          <span style={{ display:"inline-flex",alignItems:"center",gap:5,fontSize:12,fontWeight:600,padding:"5px 10px",borderRadius:20,
-            background:pendingIds.length===0?"#dcfce7":"#fef3c7",color:pendingIds.length===0?"#16a34a":"#b45309" }}
+          <span style={{ display:"inline-flex",alignItems:"center",gap:5,fontSize:12,fontWeight:600,padding:"5px 10px",borderRadius:"calc(20px * var(--r,1))",
+            background:pendingIds.length===0?"#dcfce7":"#fef3c7",color:pendingIds.length===0?"var(--ok,#16a34a)":"#b45309" }}
             title={pendingIds.length===0?"ທຸກໃບຖືກອັບໂຫຼດຂຶ້ນ Cloud ແລ້ວ":"ໃບທີ່ຍັງບໍ່ໄດ້ອັບໂຫຼດ (ຈະອັບເອງເມື່ອ online)"}>
-            <span style={{ width:8,height:8,borderRadius:"50%",background:pendingIds.length===0?"#16a34a":"#f59e0b" }} />
+            <span style={{ width:8,height:8,borderRadius:"50%",background:pendingIds.length===0?"var(--ok,#16a34a)":"#f59e0b" }} />
             {pendingIds.length===0?"☁️ ອັບໂຫຼດຄົບ / Synced":`⏳ ${pendingIds.length} ລໍຖ້າອັບໂຫຼດ / pending`}
           </span>
-          <span style={{ fontSize:12,color:"#6b7280" }}>ພົບ {filtered.length} ໃບ</span>
+          <span style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>ພົບ {filtered.length} ໃບ</span>
         </div>
       </div>
 
       {/* Report include/exclude toggles (apply to the list AND the print) */}
       <div style={{ display:"flex",gap:8,marginBottom:16,flexWrap:"wrap",alignItems:"center" }}>
-        <span style={{ fontSize:12,color:"#6b7280" }}>ໃສ່ໃນລາຍງານ / In report:</span>
+        <span style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>ໃສ່ໃນລາຍງານ / In report:</span>
         {[["🚫 ບໍ່ລວມ ຍົກເລີກ / Exclude Void",excludeVoid,setExcludeVoid],["🎁 ບໍ່ລວມ FOC / Exclude FOC",excludeFoc,setExcludeFoc]].map(([l,on,set])=>(
           <button key={l} onClick={()=>set(!on)} style={{
-            padding:"6px 12px",borderRadius:20,cursor:"pointer",fontSize:12,fontWeight:on?700:500,whiteSpace:"nowrap",
-            border:on?"none":"1px solid #e5e7eb", background:on?"#dc2626":"#fff", color:on?"#fff":"#374151"
+            padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:on?700:500,whiteSpace:"nowrap",
+            border:on?"none":"1px solid var(--line,#e5e7eb)", background:on?"var(--bad,#dc2626)":"var(--card,#fff)", color:on?"#fff":"var(--ink2,#374151)"
           }}>{on?"✓ ":""}{l}</button>
         ))}
         <button onClick={()=>setSortDir(d=>d==="desc"?"asc":"desc")} style={{
-          marginLeft:"auto",padding:"6px 12px",borderRadius:20,cursor:"pointer",fontSize:12,fontWeight:600,whiteSpace:"nowrap",
-          border:"1px solid #e5e7eb",background:"#fff",color:"#374151"
+          marginLeft:"auto",padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:600,whiteSpace:"nowrap",
+          border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",color:"var(--ink2,#374151)"
         }}>{sortDir==="desc"?"🔽 ໃໝ່ສຸດກ່ອນ / Newest first":"🔼 ເກົ່າສຸດກ່ອນ / Oldest first"}</button>
       </div>
-      <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",overflow:"hidden" }}>
-        {filtered.length===0?<div style={{ padding:40,textAlign:"center",color:"#9ca3af" }}>ຍັງບໍ່ມີ</div>:filtered.map((s,i)=>{
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",overflow:"hidden" }}>
+        {filtered.length===0?<div style={{ padding:40,textAlign:"center",color:"var(--faint,#9ca3af)" }}>ຍັງບໍ່ມີ</div>:filtered.map((s,i)=>{
           const net=s.items.reduce((a,it)=>a+itemPrice(it)*it.qty,0)-(s.discount||0);
           const isFOC=!!payInfo(s.payment).free; const isVoid=s.voided; const pm=payInfo(s.payment);
           return(
-            <div key={s.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",borderBottom:i<filtered.length-1?"1px solid #f3f4f6":"none",opacity:isVoid?0.5:1,background:isVoid?"#fff5f5":isFOC?"#f0fdf4":"#fff" }}>
+            <div key={s.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",borderBottom:i<filtered.length-1?"1px solid var(--soft,#f3f4f6)":"none",opacity:isVoid?0.5:1,background:isVoid?"#fff5f5":isFOC?"#f0fdf4":"var(--card,#fff)" }}>
               <div style={{ width:34,height:34,borderRadius:"50%",display:"flex",alignItems:"center",justifyContent:"center",background:isVoid?"#fee2e2":pm.bg,fontSize:16 }}>
                 {isVoid?"🚫":pm.icon}
               </div>
               <div style={{ flex:1,minWidth:0 }}>
                 <div style={{ fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6 }}>
                   <span title={pendingSet.has(s.id)?"ລໍຖ້າອັບໂຫຼດ / Waiting to upload":"ອັບໂຫຼດຂຶ້ນ Cloud ແລ້ວ / Synced"}
-                    style={{ width:9,height:9,borderRadius:"50%",flexShrink:0,background:pendingSet.has(s.id)?"#f59e0b":"#16a34a" }} />
+                    style={{ width:9,height:9,borderRadius:"50%",flexShrink:0,background:pendingSet.has(s.id)?"#f59e0b":"var(--ok,#16a34a)" }} />
                   #{s.id.toUpperCase()}
-                  {isVoid&&<span style={{ fontSize:10,background:"#fee2e2",color:"#dc2626",padding:"1px 5px",borderRadius:3 }}>VOID</span>}
-                  {isFOC&&<span style={{ fontSize:10,background:"#dcfce7",color:"#16a34a",padding:"1px 5px",borderRadius:3 }}>FOC</span>}
+                  {isVoid&&<span style={{ fontSize:10,background:"#fee2e2",color:"var(--bad,#dc2626)",padding:"1px 5px",borderRadius:3 }}>VOID</span>}
+                  {isFOC&&<span style={{ fontSize:10,background:"#dcfce7",color:"var(--ok,#16a34a)",padding:"1px 5px",borderRadius:3 }}>FOC</span>}
                 </div>
-                <div style={{ fontSize:11,color:"#6b7280" }}>{fmtDT(s.date)} · {s.cashier||"—"}</div>
-                <div style={{ fontSize:11,color:"#9ca3af",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>
+                <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{fmtDT(s.date)} · {s.cashier||"—"}</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>
                   {s.items.map(it=>`${it.emoji}${it.name}×${it.qty}${(it.addons||[]).length>0?` (+${it.addons.length})`:""}`).join(" · ")}
                 </div>
-                {s.note&&<div style={{ fontSize:11,color:"#374151",fontWeight:600,whiteSpace:"pre-wrap",wordBreak:"break-word" }}>📝 {s.note}</div>}
-                {s.voidReason&&<div style={{ fontSize:11,color:"#dc2626" }}>🚫 ເຫດຜົນ: {s.voidReason}</div>}
+                {s.note&&<div style={{ fontSize:11,color:"var(--ink2,#374151)",fontWeight:600,whiteSpace:"pre-wrap",wordBreak:"break-word" }}>📝 {s.note}</div>}
+                {s.voidReason&&<div style={{ fontSize:11,color:"var(--bad,#dc2626)" }}>🚫 ເຫດຜົນ: {s.voidReason}</div>}
               </div>
               <div style={{ textAlign:"right",flexShrink:0 }}>
-                <div style={{ fontSize:14,fontWeight:700,color:isVoid?"#9ca3af":isFOC?"#16a34a":"#7c3aed" }}>{isVoid?"—":isFOC?"FOC":formatKip(net)}</div>
-                <div style={{ fontSize:11,color:"#6b7280" }}>{pm.lao}{s.bank?` · ${s.bank}`:""}</div>
+                <div style={{ fontSize:14,fontWeight:700,color:isVoid?"var(--faint,#9ca3af)":isFOC?"var(--ok,#16a34a)":"var(--price,#7c3aed)" }}>{isVoid?"—":isFOC?"FOC":formatKip(net)}</div>
+                <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{pm.lao}{s.bank?` · ${s.bank}`:""}</div>
                 {pm.fee&&!isVoid&&<div style={{ fontSize:10,color:pm.tint }}>ໄດ້ຮັບ {formatKip(orderPayout(s))}</div>}
               </div>
               <div style={{ display:"flex",gap:4 }}>
-                <button onClick={()=>setTimeout(()=>printReceipt(s,shopInfo),50)} title="ພິມ" style={{ padding:"5px 8px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🖨️</button>
-                {!isVoid&&<button onClick={()=>setVoidTarget(s)} title="ຍົກເລີກ" style={{ padding:"5px 8px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>⚠️</button>}
-                {isVoid&&role==="owner"&&<button onClick={()=>deleteBill(s)} title="ລຶບຖາວອນ / Remove (owner)" style={{ padding:"5px 8px",background:"#dc2626",color:"#fff",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🗑️</button>}
+                <button onClick={()=>setTimeout(()=>printReceipt(s,shopInfo),50)} title="ພິມ" style={{ padding:"5px 8px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🖨️</button>
+                {!isVoid&&<button onClick={()=>setVoidTarget(s)} title="ຍົກເລີກ" style={{ padding:"5px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>⚠️</button>}
+                {isVoid&&role==="owner"&&<button onClick={()=>deleteBill(s)} title="ລຶບຖາວອນ / Remove (owner)" style={{ padding:"5px 8px",background:"var(--bad,#dc2626)",color:"#fff",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🗑️</button>}
               </div>
             </div>
           );
@@ -3777,82 +3882,82 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
   const filtered=filterCat==="all"?menu:filterCat==="__hidden__"?menu.filter(m=>m.hidden):menu.filter(m=>m.cat===filterCat);
   const hiddenCount=menu.filter(m=>m.hidden).length;
   const toggleHidden=(id)=>saveMenu(menu.map(m=>m.id===id?{...m,hidden:!m.hidden}:m));
-  const inpStyle={width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box"};
+  const inpStyle={width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box"};
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <h1 style={{ margin:"0 0 4px",fontSize:22,fontWeight:700 }}>⚙️ ຈັດການລະບົບ</h1>
-      <div style={{ fontSize:13,color:"#6b7280",marginBottom:16 }}>Admin Settings</div>
-      <div style={{ display:"flex",gap:4,marginBottom:16,background:"#fff",padding:4,borderRadius:10,width:"fit-content",flexWrap:"wrap" }}>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:16 }}>Admin Settings</div>
+      <div style={{ display:"flex",gap:4,marginBottom:16,background:"var(--card,#fff)",padding:4,borderRadius:"calc(10px * var(--r,1))",width:"fit-content",flexWrap:"wrap" }}>
         {[["menu","🍞 ເມນູ"],["categories","📂 ໝວດ"],["addons","✨ Add-ons"],["settings","🏪 ຮ້ານ"],["qr","📲 QR"],["printer","🖨️ ເຄື່ອງພິມ"],["notify","🔔 ແຈ້ງເຕືອນ"],...(role==="owner"?[["people","🔑 ຜູ້ໃຊ້"],["system","⚙️ ລະບົບ"]]:[])].map(([v,l])=>(
-          <button key={v} onClick={()=>setTab(v)} style={{ padding:"8px 14px",borderRadius:8,border:"none",cursor:"pointer",background:tab===v?"#1a1a2e":"transparent",color:tab===v?"#f4d03f":"#374151",fontWeight:tab===v?700:500,fontSize:13 }}>{l}</button>
+          <button key={v} onClick={()=>setTab(v)} style={{ padding:"8px 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:"pointer",background:tab===v?"var(--bar,#1a1a2e)":"transparent",color:tab===v?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontWeight:tab===v?700:500,fontSize:13 }}>{l}</button>
         ))}
       </div>
 
       {tab==="menu"&&(
         <>
           <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12,gap:8,flexWrap:"wrap" }}>
-            <div style={{ fontSize:13,color:"#6b7280" }}>{menu.length} ລາຍການ</div>
+            <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{menu.length} ລາຍການ</div>
             <div style={{ display:"flex",gap:8 }}>
-              <button onClick={()=>{ if(onPushAll && window.confirm("ສົ່ງເມນູ, ໝວດ, Add-ons ແລະ ຂໍ້ມູນຮ້ານ ປັດຈຸບັນ ໄປໃຫ້ທຸກອຸປະກອນ?\n\nPush current menu, categories, add-ons & shop info to ALL devices?")){ onPushAll(); alert("✅ ສົ່ງຂຶ້ນ Cloud ແລ້ວ.\nອຸປະກອນອື່ນຈະອັບເດດພາຍໃນ ~10 ວິນາທີ.\nPushed — other devices update within ~10s."); } }} style={{ padding:"10px 16px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }} title="ສົ່ງເມນູໄປໃຫ້ທຸກອຸປະກອນ">📤 ສົ່ງໄປທຸກເຄື່ອງ</button>
+              <button onClick={()=>{ if(onPushAll && window.confirm("ສົ່ງເມນູ, ໝວດ, Add-ons ແລະ ຂໍ້ມູນຮ້ານ ປັດຈຸບັນ ໄປໃຫ້ທຸກອຸປະກອນ?\n\nPush current menu, categories, add-ons & shop info to ALL devices?")){ onPushAll(); alert("✅ ສົ່ງຂຶ້ນ Cloud ແລ້ວ.\nອຸປະກອນອື່ນຈະອັບເດດພາຍໃນ ~10 ວິນາທີ.\nPushed — other devices update within ~10s."); } }} style={{ padding:"10px 16px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }} title="ສົ່ງເມນູໄປໃຫ້ທຸກອຸປະກອນ">📤 ສົ່ງໄປທຸກເຄື່ອງ</button>
               <button onClick={()=>{ const r=exportMenuCsv(menu,categories);
                   alert(r.ok ? `✓ ດາວໂຫຼດແລ້ວ / Saved\n${r.name}\n${r.rows} ລາຍການ — ເປີດດ້ວຍ Excel ຫຼື Numbers`
                              : "❌ ດາວໂຫຼດບໍ່ໄດ້ / Download failed — ລອງເປີດໃນ browser ແທນ app"); }}
-                style={{ padding:"10px 16px",background:"#fff",color:"#1a1a2e",border:"1px solid #e5e7eb",borderRadius:8,fontWeight:700,cursor:"pointer" }} title="ດາວໂຫຼດລາຄາເມນູເປັນ CSV ສຳລັບພິມປ້າຍລາຄາ">🏷️ ລາຄາ CSV</button>
-              <button onClick={()=>setShowAdd(!showAdd)} style={{ padding:"10px 18px",background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
+                style={{ padding:"10px 16px",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }} title="ດາວໂຫຼດລາຄາເມນູເປັນ CSV ສຳລັບພິມປ້າຍລາຄາ">🏷️ ລາຄາ CSV</button>
+              <button onClick={()=>setShowAdd(!showAdd)} style={{ padding:"10px 18px",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
             </div>
           </div>
           {showAdd&&(
-            <div style={{ background:"#fff",borderRadius:12,padding:18,border:"1px solid #e5e7eb",marginBottom:14 }}>
+            <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:14 }}>
               <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10 }}>
                 {[["ຊື່ (EN)","name","text"],["ຊື່ (ລາວ)","nameLao","text"],["ລາຄາ (₭)","price","number"],["Emoji","emoji","text"]].map(([l,k,t])=>(
-                  <div key={k}><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>{l}</div><input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={inpStyle} /></div>
+                  <div key={k}><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>{l}</div><input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={inpStyle} /></div>
                 ))}
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ໝວດໝູ່</div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ໝວດໝູ່</div>
                   <select value={form.cat} onChange={e=>setForm({...form,cat:e.target.value})} style={inpStyle}>{categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select>
                 </div>
                 <div>
-                  <div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ຮູບ</div>
+                  <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ຮູບ</div>
                   <input ref={fileRef} type="file" accept="image/*" onChange={e=>handleImg(e,"form")} style={{ display:"none" }} />
-                  <button onClick={()=>fileRef.current?.click()} style={{ ...inpStyle,background:"#f9f9f9",border:"1px dashed #d1d5db",cursor:"pointer",textAlign:"center" }}>📷 {form.image?"ປ່ຽນ":"ອັບໂຫຼດ"}</button>
+                  <button onClick={()=>fileRef.current?.click()} style={{ ...inpStyle,background:"#f9f9f9",border:"1px dashed var(--line2,#d1d5db)",cursor:"pointer",textAlign:"center" }}>📷 {form.image?"ປ່ຽນ":"ອັບໂຫຼດ"}</button>
                 </div>
                 <div style={{ display:"flex",alignItems:"center",gap:8,paddingTop:20 }}>
-                  {form.image&&<img src={form.image} alt="" style={{ width:44,height:44,borderRadius:8,objectFit:"cover" }} />}
+                  {form.image&&<img src={form.image} alt="" style={{ width:44,height:44,borderRadius:"calc(8px * var(--r,1))",objectFit:"cover" }} />}
                   <label style={{ display:"flex",alignItems:"center",gap:6,cursor:"pointer",fontSize:13 }}>
                     <input type="checkbox" checked={form.popular} onChange={e=>setForm({...form,popular:e.target.checked})} />🔥 ຂາຍດີ
                   </label>
                 </div>
               </div>
               <div style={{ display:"flex",gap:8,marginTop:12 }}>
-                <button onClick={saveNew} style={{ padding:"10px 18px",background:"#16a34a",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
-                <button onClick={()=>setShowAdd(false)} style={{ padding:"10px 18px",background:"#f3f4f6",border:"none",borderRadius:8,cursor:"pointer" }}>ຍົກເລີກ</button>
+                <button onClick={saveNew} style={{ padding:"10px 18px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
+                <button onClick={()=>setShowAdd(false)} style={{ padding:"10px 18px",background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer" }}>ຍົກເລີກ</button>
               </div>
             </div>
           )}
           <div style={{ display:"flex",gap:6,marginBottom:12,flexWrap:"wrap" }}>
-            <button onClick={()=>setFilterCat("all")} style={{ padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",background:filterCat==="all"?"#1a1a2e":"#fff",color:filterCat==="all"?"#f4d03f":"#374151",fontSize:13 }}>ທັງໝົດ ({menu.length})</button>
+            <button onClick={()=>setFilterCat("all")} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat==="all"?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat==="all"?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>ທັງໝົດ ({menu.length})</button>
             {categories.map(c=>(
-              <button key={c.id} onClick={()=>setFilterCat(c.id)} style={{ padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",background:filterCat===c.id?"#1a1a2e":"#fff",color:filterCat===c.id?"#f4d03f":"#374151",fontSize:13 }}>{c.label} ({menu.filter(m=>m.cat===c.id).length})</button>
+              <button key={c.id} onClick={()=>setFilterCat(c.id)} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat===c.id?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat===c.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>{c.label} ({menu.filter(m=>m.cat===c.id).length})</button>
             ))}
-            {hiddenCount>0&&<button onClick={()=>setFilterCat("__hidden__")} style={{ padding:"6px 12px",borderRadius:20,border:"none",cursor:"pointer",background:filterCat==="__hidden__"?"#1a1a2e":"#fff",color:filterCat==="__hidden__"?"#f4d03f":"#374151",fontSize:13 }}>⏸️ ພັກຂາຍ ({hiddenCount})</button>}
+            {hiddenCount>0&&<button onClick={()=>setFilterCat("__hidden__")} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat==="__hidden__"?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat==="__hidden__"?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>⏸️ ພັກຂາຍ ({hiddenCount})</button>}
           </div>
-          <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",overflow:"hidden" }}>
+          <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",overflow:"hidden" }}>
             {filtered.map((item,idx)=>(
               editItem?.id===item.id?(
-                <div key={item.id} style={{ padding:"12px 14px",background:"#f0f9ff",borderBottom:"1px solid #e5e7eb" }}>
+                <div key={item.id} style={{ padding:"12px 14px",background:"#f0f9ff",borderBottom:"1px solid var(--line,#e5e7eb)" }}>
                   <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:8 }}>
                     {[["name","text"],["nameLao","text"],["price","number"],["emoji","text"]].map(([k,t])=>(
-                      <input key={k} type={t} value={editItem[k]} onChange={e=>setEditItem({...editItem,[k]:e.target.value})} style={{ padding:"6px 8px",borderRadius:6,border:"1px solid #bfdbfe",fontSize:13 }} />
+                      <input key={k} type={t} value={editItem[k]} onChange={e=>setEditItem({...editItem,[k]:e.target.value})} style={{ padding:"6px 8px",borderRadius:"calc(6px * var(--r,1))",border:"1px solid #bfdbfe",fontSize:13 }} />
                     ))}
-                    <select value={editItem.cat} onChange={e=>setEditItem({...editItem,cat:e.target.value})} style={{ padding:"6px 8px",borderRadius:6,border:"1px solid #bfdbfe",fontSize:13 }}>
+                    <select value={editItem.cat} onChange={e=>setEditItem({...editItem,cat:e.target.value})} style={{ padding:"6px 8px",borderRadius:"calc(6px * var(--r,1))",border:"1px solid #bfdbfe",fontSize:13 }}>
                       {categories.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
                     </select>
-                    {GROUPED_CATEGORIES.includes(editItem.cat)&&<select value={editItem.group||""} onChange={e=>setEditItem({...editItem,group:e.target.value})} style={{ padding:"6px 8px",borderRadius:6,border:"1px solid #bfdbfe",fontSize:13 }}>
+                    {GROUPED_CATEGORIES.includes(editItem.cat)&&<select value={editItem.group||""} onChange={e=>setEditItem({...editItem,group:e.target.value})} style={{ padding:"6px 8px",borderRadius:"calc(6px * var(--r,1))",border:"1px solid #bfdbfe",fontSize:13 }}>
                       <option value="">ກຸ່ມ: ອັດຕະໂນມັດ ({MENU_GROUPS.find(g=>g.id===menuGroup({...editItem,group:""}))?.label})</option>
                       {MENU_GROUPS.map(g=><option key={g.id} value={g.id}>{g.label}</option>)}
                     </select>}
                     <input ref={editFileRef} type="file" accept="image/*" onChange={e=>handleImg(e,"edit")} style={{ display:"none" }} />
-                    <button onClick={()=>editFileRef.current?.click()} style={{ padding:"6px 8px",background:"#fff",border:"1px solid #bfdbfe",borderRadius:6,cursor:"pointer",fontSize:12 }}>📷 {editItem.image?"ປ່ຽນ":"ເພີ່ມ"}</button>
+                    <button onClick={()=>editFileRef.current?.click()} style={{ padding:"6px 8px",background:"var(--card,#fff)",border:"1px solid #bfdbfe",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:12 }}>📷 {editItem.image?"ປ່ຽນ":"ເພີ່ມ"}</button>
                     <label style={{ display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer" }}>
                       <input type="checkbox" checked={editItem.popular} onChange={e=>setEditItem({...editItem,popular:e.target.checked})} />🔥
                     </label>
@@ -3860,24 +3965,24 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                       <input type="checkbox" checked={!!editItem.hidden} onChange={e=>setEditItem({...editItem,hidden:e.target.checked})} />ພັກຂາຍ
                     </label>
                   </div>
-                  {editItem.image&&<div style={{ marginTop:8,display:"flex",alignItems:"center",gap:8 }}><img src={editItem.image} alt="" style={{ width:56,height:56,borderRadius:8,objectFit:"cover" }} /><button onClick={()=>setEditItem({...editItem,image:""})} style={{ padding:"4px 8px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ລຶບຮູບ</button></div>}
+                  {editItem.image&&<div style={{ marginTop:8,display:"flex",alignItems:"center",gap:8 }}><img src={editItem.image} alt="" style={{ width:56,height:56,borderRadius:"calc(8px * var(--r,1))",objectFit:"cover" }} /><button onClick={()=>setEditItem({...editItem,image:""})} style={{ padding:"4px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>ລຶບຮູບ</button></div>}
                   <div style={{ display:"flex",gap:8,marginTop:8 }}>
-                    <button onClick={saveEdit} style={{ padding:"6px 14px",background:"#16a34a",color:"#fff",border:"none",borderRadius:6,cursor:"pointer",fontSize:13,fontWeight:600 }}>ບັນທຶກ</button>
-                    <button onClick={()=>setEditItem(null)} style={{ padding:"6px 14px",background:"#f3f4f6",border:"none",borderRadius:6,cursor:"pointer",fontSize:13 }}>ຍົກເລີກ</button>
+                    <button onClick={saveEdit} style={{ padding:"6px 14px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:600 }}>ບັນທຶກ</button>
+                    <button onClick={()=>setEditItem(null)} style={{ padding:"6px 14px",background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:13 }}>ຍົກເລີກ</button>
                   </div>
                 </div>
               ):(
-                <div key={item.id} style={{ opacity:item.hidden?0.55:1,display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid #f3f4f6":"none" }}>
-                  {item.image?<img src={item.image} alt={item.name} style={{ width:38,height:38,borderRadius:7,objectFit:"cover" }} />:<span style={{ fontSize:20,width:38,textAlign:"center" }}>{item.emoji}</span>}
+                <div key={item.id} style={{ opacity:item.hidden?0.55:1,display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid var(--soft,#f3f4f6)":"none" }}>
+                  {item.image?<img src={item.image} alt={item.name} style={{ width:38,height:38,borderRadius:"calc(7px * var(--r,1))",objectFit:"cover" }} />:<span style={{ fontSize:20,width:38,textAlign:"center" }}>{item.emoji}</span>}
                   <div style={{ flex:1 }}>
-                    <div style={{ fontSize:13,fontWeight:600 }}>{item.name}{item.popular&&<span style={{ marginLeft:5,fontSize:9,background:"#fef3c7",color:"#d97706",padding:"1px 5px",borderRadius:3 }}>🔥</span>}{ADDON_CATEGORIES.includes(item.cat)&&<span style={{ marginLeft:4,fontSize:9,background:"#ede9fe",color:"#7c3aed",padding:"1px 5px",borderRadius:3 }}>✨</span>}</div>
-                    <div style={{ fontSize:11,color:"#6b7280" }}>{item.nameLao}</div>
+                    <div style={{ fontSize:13,fontWeight:600 }}>{item.name}{item.popular&&<span style={{ marginLeft:5,fontSize:9,background:"#fef3c7",color:"var(--amber,#d97706)",padding:"1px 5px",borderRadius:3 }}>🔥</span>}{ADDON_CATEGORIES.includes(item.cat)&&<span style={{ marginLeft:4,fontSize:9,background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",padding:"1px 5px",borderRadius:3 }}>✨</span>}</div>
+                    <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{item.nameLao}</div>
                   </div>
-                  <span style={{ fontSize:11,color:"#6b7280",background:"#f3f4f6",padding:"2px 7px",borderRadius:4 }}>{categories.find(c=>c.id===item.cat)?.labelEn||item.cat}</span>
-                  <span style={{ fontSize:13,fontWeight:700,color:"#7c3aed",minWidth:85,textAlign:"right" }}>{formatKip(item.price)}</span>
-                  <button onClick={()=>toggleHidden(item.id)} title={item.hidden?"ເປີດຂາຍຄືນ / sell again":"ພັກຂາຍ / pause"} style={{ padding:"5px 10px",background:item.hidden?"#dcfce7":"#f3f4f6",color:item.hidden?"#166534":"#374151",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap" }}>{item.hidden?"▶️ ເປີດຂາຍ":"⏸️ ພັກ"}</button>
-                  <button onClick={()=>setEditItem({...item})} style={{ padding:"5px 10px",background:"#ede9fe",color:"#7c3aed",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
-                  <button onClick={()=>delItem(item.id)} style={{ padding:"5px 10px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🗑</button>
+                  <span style={{ fontSize:11,color:"var(--mute,#6b7280)",background:"var(--soft,#f3f4f6)",padding:"2px 7px",borderRadius:4 }}>{categories.find(c=>c.id===item.cat)?.labelEn||item.cat}</span>
+                  <span style={{ fontSize:13,fontWeight:700,color:"var(--price,#7c3aed)",minWidth:85,textAlign:"right" }}>{formatKip(item.price)}</span>
+                  <button onClick={()=>toggleHidden(item.id)} title={item.hidden?"ເປີດຂາຍຄືນ / sell again":"ພັກຂາຍ / pause"} style={{ padding:"5px 10px",background:item.hidden?"#dcfce7":"var(--soft,#f3f4f6)",color:item.hidden?"#166534":"var(--ink2,#374151)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11,fontWeight:600,whiteSpace:"nowrap" }}>{item.hidden?"▶️ ເປີດຂາຍ":"⏸️ ພັກ"}</button>
+                  <button onClick={()=>setEditItem({...item})} style={{ padding:"5px 10px",background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
+                  <button onClick={()=>delItem(item.id)} style={{ padding:"5px 10px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🗑</button>
                 </div>
               )
             ))}
@@ -3888,34 +3993,34 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
       {tab==="categories"&&(
         <>
           <div style={{ display:"flex",justifyContent:"space-between",marginBottom:12 }}>
-            <div style={{ fontSize:13,color:"#6b7280" }}>{categories.length} ໝວດໝູ່</div>
-            <button onClick={()=>{setEditCat(null);setCatForm({id:"",label:"",labelEn:""});setShowAddCat(!showAddCat);}} style={{ padding:"10px 18px",background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
+            <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{categories.length} ໝວດໝູ່</div>
+            <button onClick={()=>{setEditCat(null);setCatForm({id:"",label:"",labelEn:""});setShowAddCat(!showAddCat);}} style={{ padding:"10px 18px",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
           </div>
           {showAddCat&&(
-            <div style={{ background:"#fff",borderRadius:12,padding:18,border:"1px solid #e5e7eb",marginBottom:14 }}>
+            <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:14 }}>
               <div style={{ fontWeight:600,marginBottom:12,fontSize:14 }}>{editCat?"✏️ ແກ້ໄຂ":"+ ໃໝ່"}</div>
               <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10 }}>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ຊື່ (ລາວ + emoji)</div><input value={catForm.label} onChange={e=>setCatForm({...catForm,label:e.target.value})} placeholder="🍦 ໄອສຄຣີມ" style={inpStyle} /></div>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ຊື່ (EN)</div><input value={catForm.labelEn} onChange={e=>setCatForm({...catForm,labelEn:e.target.value})} placeholder="Ice Cream" style={inpStyle} /></div>
-                {!editCat&&<div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ID (auto)</div><input value={catForm.id} onChange={e=>setCatForm({...catForm,id:e.target.value})} placeholder="ice_cream" style={inpStyle} /></div>}
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ຊື່ (ລາວ + emoji)</div><input value={catForm.label} onChange={e=>setCatForm({...catForm,label:e.target.value})} placeholder="🍦 ໄອສຄຣີມ" style={inpStyle} /></div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ຊື່ (EN)</div><input value={catForm.labelEn} onChange={e=>setCatForm({...catForm,labelEn:e.target.value})} placeholder="Ice Cream" style={inpStyle} /></div>
+                {!editCat&&<div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ID (auto)</div><input value={catForm.id} onChange={e=>setCatForm({...catForm,id:e.target.value})} placeholder="ice_cream" style={inpStyle} /></div>}
               </div>
               <div style={{ display:"flex",gap:8,marginTop:12 }}>
-                <button onClick={saveCat} style={{ padding:"10px 18px",background:"#16a34a",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
-                <button onClick={()=>{setShowAddCat(false);setEditCat(null);}} style={{ padding:"10px 18px",background:"#f3f4f6",border:"none",borderRadius:8,cursor:"pointer" }}>ຍົກເລີກ</button>
+                <button onClick={saveCat} style={{ padding:"10px 18px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
+                <button onClick={()=>{setShowAddCat(false);setEditCat(null);}} style={{ padding:"10px 18px",background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer" }}>ຍົກເລີກ</button>
               </div>
             </div>
           )}
-          <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",overflow:"hidden" }}>
+          <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",overflow:"hidden" }}>
             {categories.map((c,i)=>(
-              <div key={c.id} style={{ display:"flex",alignItems:"center",gap:12,padding:"12px 16px",borderBottom:i<categories.length-1?"1px solid #f3f4f6":"none" }}>
+              <div key={c.id} style={{ display:"flex",alignItems:"center",gap:12,padding:"12px 16px",borderBottom:i<categories.length-1?"1px solid var(--soft,#f3f4f6)":"none" }}>
                 <span style={{ fontSize:22 }}>{c.label.split(" ")[0]}</span>
                 <div style={{ flex:1 }}>
-                  <div style={{ fontSize:14,fontWeight:600 }}>{c.label}{ADDON_CATEGORIES.includes(c.id)&&<span style={{ marginLeft:6,fontSize:10,background:"#ede9fe",color:"#7c3aed",padding:"1px 6px",borderRadius:3 }}>✨ Add-ons</span>}</div>
-                  <div style={{ fontSize:12,color:"#6b7280" }}>{c.labelEn} · <code style={{ fontSize:11 }}>{c.id}</code></div>
+                  <div style={{ fontSize:14,fontWeight:600 }}>{c.label}{ADDON_CATEGORIES.includes(c.id)&&<span style={{ marginLeft:6,fontSize:10,background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",padding:"1px 6px",borderRadius:3 }}>✨ Add-ons</span>}</div>
+                  <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{c.labelEn} · <code style={{ fontSize:11 }}>{c.id}</code></div>
                 </div>
-                <span style={{ fontSize:12,color:"#6b7280",background:"#f3f4f6",padding:"2px 8px",borderRadius:4 }}>{menu.filter(m=>m.cat===c.id).length} ເມນູ</span>
-                <button onClick={()=>startEditCat(c)} style={{ padding:"6px 10px",background:"#ede9fe",color:"#7c3aed",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
-                <button onClick={()=>delCat(c.id)} style={{ padding:"6px 10px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🗑</button>
+                <span style={{ fontSize:12,color:"var(--mute,#6b7280)",background:"var(--soft,#f3f4f6)",padding:"2px 8px",borderRadius:4 }}>{menu.filter(m=>m.cat===c.id).length} ເມນູ</span>
+                <button onClick={()=>startEditCat(c)} style={{ padding:"6px 10px",background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
+                <button onClick={()=>delCat(c.id)} style={{ padding:"6px 10px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🗑</button>
               </div>
             ))}
           </div>
@@ -3924,29 +4029,29 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
 
       {tab==="addons"&&(
         <>
-          <div style={{ background:"#ede9fe",border:"1px solid #c4b5fd",borderRadius:10,padding:12,marginBottom:14,fontSize:13,color:"#5b21b6" }}>
+          <div style={{ background:"var(--price-soft,#ede9fe)",border:"1px solid #c4b5fd",borderRadius:"calc(10px * var(--r,1))",padding:12,marginBottom:14,fontSize:13,color:"#5b21b6" }}>
             ℹ️ Add-ons ຈະສະແດງເປັນ modal ໃຫ້ລູກຄ້າເລືອກ ເມື່ອກົດເມນູໃນໝວດເຄື່ອງດື່ມ: <b>ກາເຟ ☕</b>, <b>ມັດຊາ 🍵</b>, <b>ສະມູດທີ 🥤</b> ແລະ <b>ເຄື່ອງດື່ມ 🧃</b>
           </div>
           <div style={{ display:"flex",justifyContent:"space-between",marginBottom:12 }}>
-            <div style={{ fontSize:13,color:"#6b7280" }}>{addons.length} Add-ons</div>
-            <button onClick={()=>{setEditAddon(null);setAddonForm({name:"",nameLao:"",price:"",group:"milk"});setShowAddAddon(!showAddAddon);}} style={{ padding:"10px 18px",background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
+            <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{addons.length} Add-ons</div>
+            <button onClick={()=>{setEditAddon(null);setAddonForm({name:"",nameLao:"",price:"",group:"milk"});setShowAddAddon(!showAddAddon);}} style={{ padding:"10px 18px",background:"var(--hi,#f4d03f)",color:"var(--ink,#1a1a2e)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>+ ເພີ່ມ</button>
           </div>
           {showAddAddon&&(
-            <div style={{ background:"#fff",borderRadius:12,padding:18,border:"1px solid #e5e7eb",marginBottom:14 }}>
+            <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:14 }}>
               <div style={{ fontWeight:600,marginBottom:12,fontSize:14 }}>{editAddon?"✏️ ແກ້ໄຂ Add-on":"+ Add-on ໃໝ່"}</div>
               <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10 }}>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ຊື່ (EN)</div><input value={addonForm.name} onChange={e=>setAddonForm({...addonForm,name:e.target.value})} placeholder="Oat Milk" style={inpStyle} /></div>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ຊື່ (ລາວ)</div><input value={addonForm.nameLao} onChange={e=>setAddonForm({...addonForm,nameLao:e.target.value})} placeholder="ນົມໂອ໋ດ" style={inpStyle} /></div>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ລາຄາ (₭)</div><input type="number" value={addonForm.price} onChange={e=>setAddonForm({...addonForm,price:e.target.value})} style={inpStyle} /></div>
-                <div><div style={{ fontSize:12,color:"#6b7280",marginBottom:3 }}>ກຸ່ມ</div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ຊື່ (EN)</div><input value={addonForm.name} onChange={e=>setAddonForm({...addonForm,name:e.target.value})} placeholder="Oat Milk" style={inpStyle} /></div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ຊື່ (ລາວ)</div><input value={addonForm.nameLao} onChange={e=>setAddonForm({...addonForm,nameLao:e.target.value})} placeholder="ນົມໂອ໋ດ" style={inpStyle} /></div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ລາຄາ (₭)</div><input type="number" value={addonForm.price} onChange={e=>setAddonForm({...addonForm,price:e.target.value})} style={inpStyle} /></div>
+                <div><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:3 }}>ກຸ່ມ</div>
                   <select value={addonForm.group} onChange={e=>setAddonForm({...addonForm,group:e.target.value})} style={inpStyle}>
                     {Object.entries(ADDON_GROUPS).map(([k,l])=><option key={k} value={k}>{l}</option>)}
                   </select>
                 </div>
               </div>
               <div style={{ display:"flex",gap:8,marginTop:12 }}>
-                <button onClick={saveAddon} style={{ padding:"10px 18px",background:"#16a34a",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
-                <button onClick={()=>{setShowAddAddon(false);setEditAddon(null);}} style={{ padding:"10px 18px",background:"#f3f4f6",border:"none",borderRadius:8,cursor:"pointer" }}>ຍົກເລີກ</button>
+                <button onClick={saveAddon} style={{ padding:"10px 18px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
+                <button onClick={()=>{setShowAddAddon(false);setEditAddon(null);}} style={{ padding:"10px 18px",background:"var(--soft,#f3f4f6)",border:"none",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer" }}>ຍົກເລີກ</button>
               </div>
             </div>
           )}
@@ -3955,105 +4060,105 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
             if(groupAddons.length===0)return null;
             return(
               <div key={groupId} style={{ marginBottom:14 }}>
-                <div style={{ fontSize:13,fontWeight:700,marginBottom:6,color:"#1a1a2e" }}>{groupLabel}</div>
-                <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",overflow:"hidden" }}>
+                <div style={{ fontSize:13,fontWeight:700,marginBottom:6,color:"var(--ink,#1a1a2e)" }}>{groupLabel}</div>
+                <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",overflow:"hidden" }}>
                   {groupAddons.map((a,i)=>(
-                    <div key={a.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",borderBottom:i<groupAddons.length-1?"1px solid #f3f4f6":"none" }}>
+                    <div key={a.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"10px 14px",borderBottom:i<groupAddons.length-1?"1px solid var(--soft,#f3f4f6)":"none" }}>
                       <div style={{ flex:1 }}>
                         <div style={{ fontSize:13,fontWeight:600 }}>{a.name}</div>
-                        <div style={{ fontSize:11,color:"#6b7280" }}>{a.nameLao}</div>
+                        <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{a.nameLao}</div>
                       </div>
-                      <span style={{ fontSize:13,fontWeight:700,color:"#7c3aed" }}>+{formatKip(a.price)}</span>
-                      <button onClick={()=>startEditAddon(a)} style={{ padding:"5px 10px",background:"#ede9fe",color:"#7c3aed",border:"none",borderRadius:6,cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
-                      <button onClick={()=>delAddon(a.id)} style={{ padding:"5px 10px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>🗑</button>
+                      <span style={{ fontSize:13,fontWeight:700,color:"var(--price,#7c3aed)" }}>+{formatKip(a.price)}</span>
+                      <button onClick={()=>startEditAddon(a)} style={{ padding:"5px 10px",background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11,fontWeight:600 }}>✏️</button>
+                      <button onClick={()=>delAddon(a.id)} style={{ padding:"5px 10px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🗑</button>
                     </div>
                   ))}
                 </div>
               </div>
             );
           })}
-          {addons.length===0&&<div style={{ background:"#fff",borderRadius:12,padding:40,textAlign:"center",color:"#9ca3af" }}>ຍັງບໍ່ມີ Add-ons</div>}
+          {addons.length===0&&<div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:40,textAlign:"center",color:"var(--faint,#9ca3af)" }}>ຍັງບໍ່ມີ Add-ons</div>}
         </>
       )}
 
       {tab==="settings"&&(
-        <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:15,fontWeight:700,marginBottom:16 }}>🏪 ຂໍ້ມູນຮ້ານ (ໃບບິນ)</div>
           <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(260px,1fr))",gap:12 }}>
             {[["ຊື່ຮ້ານ (EN)","name"],["ຊື່ຮ້ານ (ລາວ)","nameLao"],["ທີ່ຢູ່ (EN)","addressEn"],["ທີ່ຢູ່ (ລາວ)","address"],["ເມືອງ","city"],["ເບີໂທ","phone"],["ຂໍ້ຄວາມທ້າຍໃບ","footer"]].map(([l,k])=>(
-              <div key={k}><div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>{l}</div><input value={shopForm[k]||""} onChange={e=>setShopForm({...shopForm,[k]:e.target.value})} style={inpStyle} /></div>
+              <div key={k}><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>{l}</div><input value={shopForm[k]||""} onChange={e=>setShopForm({...shopForm,[k]:e.target.value})} style={inpStyle} /></div>
             ))}
           </div>
-          <div style={{ borderTop:"1px solid #e5e7eb",marginTop:18,paddingTop:16 }}>
+          <div style={{ borderTop:"1px solid var(--line,#e5e7eb)",marginTop:18,paddingTop:16 }}>
             <div style={{ fontSize:14,fontWeight:600,marginBottom:4 }}>🖼️ ໂລໂກ້ຮ້ານ / Shop Logo</div>
-            <div style={{ fontSize:11,color:"#9ca3af",marginBottom:10 }}>ພິມຢູ່ຫົວໃບບິນ (ໂໝດ Dialog/ຮູບພາບເທົ່ານັ້ນ) · Prints at top of receipt (image/dialog mode only)</div>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginBottom:10 }}>ພິມຢູ່ຫົວໃບບິນ (ໂໝດ Dialog/ຮູບພາບເທົ່ານັ້ນ) · Prints at top of receipt (image/dialog mode only)</div>
             {shopForm.logo?(
               <div style={{ display:"flex",alignItems:"center",gap:16 }}>
-                <img src={shopForm.logo} alt="logo" style={{ width:110,height:110,borderRadius:12,border:"1px solid #e5e7eb",objectFit:"contain",background:"#f9f6f0" }} />
+                <img src={shopForm.logo} alt="logo" style={{ width:110,height:110,borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",objectFit:"contain",background:"var(--panel,#f9f6f0)" }} />
                 <div>
-                  <div style={{ fontSize:13,color:"#16a34a",fontWeight:600,marginBottom:8 }}>✓ ຕັ້ງຄ່າແລ້ວ</div>
-                  <button onClick={()=>logoRef.current?.click()} style={{ padding:"8px 14px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",marginRight:8,fontSize:12 }}>ປ່ຽນ</button>
-                  <button onClick={()=>setShopForm(x=>({...x,logo:""}))} style={{ padding:"8px 14px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:12 }}>ລຶບ</button>
+                  <div style={{ fontSize:13,color:"var(--ok,#16a34a)",fontWeight:600,marginBottom:8 }}>✓ ຕັ້ງຄ່າແລ້ວ</div>
+                  <button onClick={()=>logoRef.current?.click()} style={{ padding:"8px 14px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",marginRight:8,fontSize:12 }}>ປ່ຽນ</button>
+                  <button onClick={()=>setShopForm(x=>({...x,logo:""}))} style={{ padding:"8px 14px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",fontSize:12 }}>ລຶບ</button>
                 </div>
               </div>
             ):(
-              <button onClick={()=>logoRef.current?.click()} style={{ padding:24,background:"#f9f6f0",border:"2px dashed #d1d5db",borderRadius:12,cursor:"pointer",width:"100%",textAlign:"center" }}>
+              <button onClick={()=>logoRef.current?.click()} style={{ padding:24,background:"var(--panel,#f9f6f0)",border:"2px dashed var(--line2,#d1d5db)",borderRadius:"calc(12px * var(--r,1))",cursor:"pointer",width:"100%",textAlign:"center" }}>
                 <div style={{ fontSize:32,marginBottom:6 }}>🖼️</div><div style={{ fontSize:14,fontWeight:600 }}>ອັບໂຫຼດ ໂລໂກ້ / Upload Logo</div>
               </button>
             )}
             <input ref={logoRef} type="file" accept="image/*" onChange={e=>handleImg(e,"logo")} style={{ display:"none" }} />
-            <div style={{ fontSize:11,color:"#9ca3af",marginTop:8 }}>💡 ໃຊ້ຮູບຂາວດຳ ຊັດເຈນ ຈະພິມໄດ້ດີທີ່ສຸດ · Use a clear black &amp; white logo for best thermal print</div>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:8 }}>💡 ໃຊ້ຮູບຂາວດຳ ຊັດເຈນ ຈະພິມໄດ້ດີທີ່ສຸດ · Use a clear black &amp; white logo for best thermal print</div>
           </div>
-          <div style={{ borderTop:"1px solid #e5e7eb",marginTop:18,paddingTop:16 }}>
+          <div style={{ borderTop:"1px solid var(--line,#e5e7eb)",marginTop:18,paddingTop:16 }}>
             <div style={{ fontSize:14,fontWeight:600,marginBottom:4 }}>🛵 ຄ່າຄອມແອັບສົ່ງ / Delivery commission</div>
-            <div style={{ fontSize:11,color:"#9ca3af",marginBottom:10 }}>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginBottom:10 }}>
               ເປີເຊັນທີ່ແອັບຫັກຈາກຍອດບິນ · ບິນເກົ່າຈະບໍ່ປ່ຽນ, ໃຊ້ອັດຕາຂອງມື້ທີ່ຂາຍ
               <br/>Rate each platform keeps. Past bills keep the rate they were rung up at.
             </div>
             <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(180px,1fr))",gap:12 }}>
               {PAYMENTS.filter(m=>m.fee).map(m=>(
                 <div key={m.id}>
-                  <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>{m.icon} {m.full}</div>
+                  <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>{m.icon} {m.full}</div>
                   <div style={{ display:"flex",alignItems:"center",gap:6 }}>
                     <input type="number" min="0" max="100" step="0.5" disabled={role!=="owner"}
                       value={fees[m.id]}
                       onChange={e=>setFees({...fees,[m.id]:e.target.value===""?"":Number(e.target.value)})}
-                      style={{ ...inpStyle,width:90,background:role==="owner"?"#fff":"#f3f4f6" }} />
+                      style={{ ...inpStyle,width:90,background:role==="owner"?"var(--card,#fff)":"var(--soft,#f3f4f6)" }} />
                     <span style={{ fontSize:14,fontWeight:700,color:m.tint }}>%</span>
                   </div>
                 </div>
               ))}
             </div>
             {role==="owner"
-              ? <button onClick={saveFees} style={{ marginTop:12,padding:"9px 18px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer",fontSize:13 }}>💾 ບັນທຶກຄ່າຄອມ</button>
-              : <div style={{ marginTop:10,fontSize:11,color:"#9ca3af" }}>🔒 ແກ້ໄຂໄດ້ສະເພາະເຈົ້າຂອງ / Owner only</div>}
+              ? <button onClick={saveFees} style={{ marginTop:12,padding:"9px 18px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>💾 ບັນທຶກຄ່າຄອມ</button>
+              : <div style={{ marginTop:10,fontSize:11,color:"var(--faint,#9ca3af)" }}>🔒 ແກ້ໄຂໄດ້ສະເພາະເຈົ້າຂອງ / Owner only</div>}
           </div>
-          <button onClick={saveShop} style={{ marginTop:16,padding:"12px 24px",background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer" }}>💾 ບັນທຶກ</button>
+          <button onClick={saveShop} style={{ marginTop:16,padding:"12px 24px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>💾 ບັນທຶກ</button>
         </div>
       )}
 
       {tab==="qr"&&(
-        <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:15,fontWeight:700,marginBottom:14 }}>📲 QR Code</div>
           <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(200px,1fr))",gap:10,marginBottom:16 }}>
             {[["ທະນາຄານ","qrBank"],["ຊື່ບັນຊີ","qrAccount"],["ເລກບັນຊີ","qrNumber"]].map(([l,k])=>(
-              <div key={k}><div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>{l}</div><input value={shopForm[k]||""} onChange={e=>setShopForm({...shopForm,[k]:e.target.value})} style={inpStyle} /></div>
+              <div key={k}><div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>{l}</div><input value={shopForm[k]||""} onChange={e=>setShopForm({...shopForm,[k]:e.target.value})} style={inpStyle} /></div>
             ))}
           </div>
-          <button onClick={saveShop} style={{ marginBottom:20,padding:"10px 20px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer" }}>💾 ບັນທຶກ</button>
-          <div style={{ borderTop:"1px solid #e5e7eb",paddingTop:16 }}>
+          <button onClick={saveShop} style={{ marginBottom:20,padding:"10px 20px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>💾 ບັນທຶກ</button>
+          <div style={{ borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:16 }}>
             <div style={{ fontSize:14,fontWeight:600,marginBottom:10 }}>ຮູບ QR</div>
             {qrImage?(
               <div style={{ display:"flex",alignItems:"center",gap:16 }}>
-                <img src={qrImage} alt="QR" style={{ width:160,height:160,borderRadius:12,border:"1px solid #e5e7eb",objectFit:"cover" }} />
+                <img src={qrImage} alt="QR" style={{ width:160,height:160,borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",objectFit:"cover" }} />
                 <div>
-                  <div style={{ fontSize:13,color:"#16a34a",fontWeight:600,marginBottom:8 }}>✓ ຕັ້ງຄ່າແລ້ວ</div>
-                  <button onClick={()=>qrRef.current?.click()} style={{ padding:"8px 14px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",marginRight:8,fontSize:12 }}>ປ່ຽນ</button>
-                  <button onClick={()=>{setQrImage("");stor.set("qrImage","");}} style={{ padding:"8px 14px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:12 }}>ລຶບ</button>
+                  <div style={{ fontSize:13,color:"var(--ok,#16a34a)",fontWeight:600,marginBottom:8 }}>✓ ຕັ້ງຄ່າແລ້ວ</div>
+                  <button onClick={()=>qrRef.current?.click()} style={{ padding:"8px 14px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",marginRight:8,fontSize:12 }}>ປ່ຽນ</button>
+                  <button onClick={()=>{setQrImage("");stor.set("qrImage","");}} style={{ padding:"8px 14px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:600,cursor:"pointer",fontSize:12 }}>ລຶບ</button>
                 </div>
               </div>
             ):(
-              <button onClick={()=>qrRef.current?.click()} style={{ padding:30,background:"#f9f6f0",border:"2px dashed #d1d5db",borderRadius:12,cursor:"pointer",width:"100%",textAlign:"center" }}>
+              <button onClick={()=>qrRef.current?.click()} style={{ padding:30,background:"var(--panel,#f9f6f0)",border:"2px dashed var(--line2,#d1d5db)",borderRadius:"calc(12px * var(--r,1))",cursor:"pointer",width:"100%",textAlign:"center" }}>
                 <div style={{ fontSize:36,marginBottom:8 }}>📲</div><div style={{ fontSize:14,fontWeight:600 }}>ອັບໂຫຼດ QR</div>
               </button>
             )}
@@ -4066,35 +4171,35 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
 
       {tab==="system"&&role==="owner"&&(
         <div>
-          <div style={{ background:"#fff",borderRadius:14,padding:20,border:"2px solid #bbf7d0",marginBottom:16 }}>
-            <div style={{ fontSize:15,fontWeight:700,color:"#16a34a",marginBottom:6 }}>💾 ສຳຮອງຂໍ້ມູນ / Backup your data</div>
-            <div style={{ fontSize:12,color:"#6b7280",marginBottom:14,lineHeight:1.7 }}>
+          <div style={{ background:"var(--card,#fff)",borderRadius:"calc(14px * var(--r,1))",padding:20,border:"2px solid #bbf7d0",marginBottom:16 }}>
+            <div style={{ fontSize:15,fontWeight:700,color:"var(--ok,#16a34a)",marginBottom:6 }}>💾 ສຳຮອງຂໍ້ມູນ / Backup your data</div>
+            <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:14,lineHeight:1.7 }}>
               ດາວໂຫຼດຂໍ້ມູນທັງໝົດເກັບໄວ້ໃນເຄື່ອງ — ການຂາຍ, ລາຍຈ່າຍ, ພະນັກງານ, ສູດ, ເມນູ.<br/>
-              <span style={{ color:"#16a34a",fontWeight:600 }}>Downloads everything to this device. Do it weekly and keep the file somewhere safe.</span>
+              <span style={{ color:"var(--ok,#16a34a)",fontWeight:600 }}>Downloads everything to this device. Do it weekly and keep the file somewhere safe.</span>
             </div>
-            {backupMsg && <div style={{ fontSize:12,color:"#166534",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:8,padding:"8px 10px",marginBottom:12,whiteSpace:"pre-line" }}>{backupMsg}</div>}
+            {backupMsg && <div style={{ fontSize:12,color:"#166534",background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:"calc(8px * var(--r,1))",padding:"8px 10px",marginBottom:12,whiteSpace:"pre-line" }}>{backupMsg}</div>}
             <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
               <button onClick={()=>{ const r=exportBackup();
                   setBackupMsg(r.ok
                     ? `✓ ດາວໂຫຼດແລ້ວ / Saved: ${r.name}\n${Object.entries(r.counts).map(([k,v])=>`${k}: ${v}`).join(" · ")}`
                     : "❌ ດາວໂຫຼດບໍ່ໄດ້ / Download failed — try from a browser tab rather than the installed app."); }}
-                style={{ padding:"12px 18px",background:"#16a34a",color:"#fff",border:"none",borderRadius:9,fontWeight:700,cursor:"pointer",fontSize:13 }}>
+                style={{ padding:"12px 18px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(9px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>
                 ⬇️ ດາວໂຫຼດຂໍ້ມູນທັງໝົດ / Download all data
               </button>
               <button onClick={()=>{ const r=exportSalesCsv();
                   setBackupMsg(r.ok ? `✓ ${r.name} — ${r.rows} ໃບ / bills` : "❌ ດາວໂຫຼດບໍ່ໄດ້ / Download failed"); }}
-                style={{ padding:"12px 18px",background:"#fff",color:"#1a1a2e",border:"1px solid #e5e7eb",borderRadius:9,fontWeight:700,cursor:"pointer",fontSize:13 }}>
+                style={{ padding:"12px 18px",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(9px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>
                 📊 ການຂາຍ CSV / Sales for Excel
               </button>
             </div>
-            <div style={{ fontSize:11,color:"#9ca3af",marginTop:10,lineHeight:1.6 }}>
+            <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:10,lineHeight:1.6 }}>
               ໄຟລ໌ JSON ຄືສຳເນົາເຕັມ (ໃຊ້ກູ້ຄືນໄດ້) · CSV ສຳລັບ Excel<br/>
               The JSON file is the full copy for restoring; the CSV is for opening in Excel.
             </div>
           </div>
-          <div style={{ background:"#fff",borderRadius:14,padding:20,border:"2px solid #bfdbfe" }}>
+          <div style={{ background:"var(--card,#fff)",borderRadius:"calc(14px * var(--r,1))",padding:20,border:"2px solid #bfdbfe" }}>
             <div style={{ fontSize:15,fontWeight:700,color:"#2563eb",marginBottom:6 }}>🔄 Force Refresh (PWA)</div>
-            <div style={{ fontSize:12,color:"#6b7280",marginBottom:14,lineHeight:1.6 }}>
+            <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:14,lineHeight:1.6 }}>
               ລຶບ cache ທັງໝົດ ແລະ ໂຫລດຂໍ້ມູນໃໝ່ຈາກ server.<br/>
               ບໍ່ຈຳເປັນ uninstall/reinstall app ອີກຕໍ່ໄປ.<br/>
               <span style={{ color:"#2563eb",fontWeight:600 }}>Clears PWA cache &amp; service workers. No need to uninstall &amp; reinstall app.</span>
@@ -4104,23 +4209,23 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
               try{ if(window.caches){ const names=await caches.keys(); await Promise.all(names.map(n=>caches.delete(n))); } }catch(e){}
               try{ if(navigator.serviceWorker){ const regs=await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r=>r.unregister())); } }catch(e){}
               window.location.replace(window.location.pathname+"?v="+Date.now());
-            }} style={{ padding:"10px 18px",background:"#2563eb",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer",fontSize:13 }}>
+            }} style={{ padding:"10px 18px",background:"#2563eb",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>
               🔄 Force Refresh
             </button>
-            <div style={{ marginTop:14,paddingTop:12,borderTop:"1px solid #e5e7eb",fontSize:13,color:"#374151" }}>
+            <div style={{ marginTop:14,paddingTop:12,borderTop:"1px solid var(--line,#e5e7eb)",fontSize:13,color:"var(--ink2,#374151)" }}>
               ເວີຊັນ / Version: <span style={{ fontWeight:700,fontFamily:"monospace",color:"#111827" }}>{BUILD_VERSION}</span>
-              <div style={{ fontSize:11,color:"#9ca3af",marginTop:2 }}>ຫຼັງ Force Refresh ໃຫ້ເຊັກວ່າເລກນີ້ກົງກັນທຸກເຄື່ອງ · After refresh, this number should match on every device.</div>
+              <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:2 }}>ຫຼັງ Force Refresh ໃຫ້ເຊັກວ່າເລກນີ້ກົງກັນທຸກເຄື່ອງ · After refresh, this number should match on every device.</div>
             </div>
           </div>
 
-          <div style={{ background:"#fff",borderRadius:14,padding:20,border:"2px solid #fecaca",marginTop:16 }}>
-            <div style={{ fontSize:15,fontWeight:700,color:"#dc2626",marginBottom:6 }}>⚠️ Danger Zone — ລ້າງຂໍ້ມູນທົດສອບ</div>
-            <div style={{ fontSize:12,color:"#6b7280",marginBottom:14,lineHeight:1.6 }}>
+          <div style={{ background:"var(--card,#fff)",borderRadius:"calc(14px * var(--r,1))",padding:20,border:"2px solid #fecaca",marginTop:16 }}>
+            <div style={{ fontSize:15,fontWeight:700,color:"var(--bad,#dc2626)",marginBottom:6 }}>⚠️ Danger Zone — ລ້າງຂໍ້ມູນທົດສອບ</div>
+            <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:14,lineHeight:1.6 }}>
               ລຶບລາຍການຂາຍ, ກະ, ແລະ ລາຍຈ່າຍທັງໝົດ (ທັງໃນເຄື່ອງ ແລະ ໃນ Cloud).<br/>
               Menu, settings, QR ຈະຍັງຄົງຢູ່.<br/>
-              <span style={{ color:"#dc2626",fontWeight:600 }}>Wipes all sales / shifts / expenses (local + cloud). Menu &amp; settings stay.</span>
+              <span style={{ color:"var(--bad,#dc2626)",fontWeight:600 }}>Wipes all sales / shifts / expenses (local + cloud). Menu &amp; settings stay.</span>
             </div>
-            <button onClick={onResetTestData} style={{ padding:"10px 18px",background:"#dc2626",color:"#fff",border:"none",borderRadius:8,fontWeight:700,cursor:"pointer",fontSize:13 }}>
+            <button onClick={onResetTestData} style={{ padding:"10px 18px",background:"var(--bad,#dc2626)",color:"#fff",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:13 }}>
               🗑️ Reset Test Data
             </button>
           </div>
@@ -4128,15 +4233,15 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
       )}
 
       {tab==="printer"&&(
-        <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:15,fontWeight:700,marginBottom:4 }}>🖨️ ຕັ້ງຄ່າເຄື່ອງພິມ</div>
-          <div style={{ fontSize:13,color:"#6b7280",marginBottom:18 }}>Printer Settings — Xprinter ຜ່ານ Bluetooth</div>
+          <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:18 }}>Printer Settings — Xprinter ຜ່ານ Bluetooth</div>
 
           {/* Paper width */}
           <div style={{ fontSize:13,fontWeight:600,marginBottom:8 }}>📏 ຄວາມກວ້າງເຈ້ຍ / Paper width</div>
           <div style={{ display:"flex",gap:10,marginBottom:20 }}>
             {[["58","58mm (ນ້ອຍ / small)"],["80","80mm (ມາດຕະຖານ / standard)"]].map(([v,l])=>(
-              <button key={v} onClick={()=>savePrinter({paperWidth:v})} style={{ flex:1,padding:"12px 10px",borderRadius:10,cursor:"pointer",fontSize:13,fontWeight:600,border:printerCfg.paperWidth===v?"2px solid #7c3aed":"1px solid #e5e7eb",background:printerCfg.paperWidth===v?"#7c3aed":"#fff",color:printerCfg.paperWidth===v?"#fff":"#374151" }}>{printerCfg.paperWidth===v?"✓ ":""}{l}</button>
+              <button key={v} onClick={()=>savePrinter({paperWidth:v})} style={{ flex:1,padding:"12px 10px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:600,border:printerCfg.paperWidth===v?"2px solid var(--price,#7c3aed)":"1px solid var(--line,#e5e7eb)",background:printerCfg.paperWidth===v?"var(--price,#7c3aed)":"var(--card,#fff)",color:printerCfg.paperWidth===v?"#fff":"var(--ink2,#374151)" }}>{printerCfg.paperWidth===v?"✓ ":""}{l}</button>
             ))}
           </div>
 
@@ -4147,9 +4252,9 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
               ["dialog","📄 Android Print (RawBT)","ແນະນຳ · ຮອງຮັບພາສາລາວ · ມີໜ້າຈໍເລືອກ — Recommended, supports Lao"],
               ["rawbt","⚡ RawBT ໂດຍກົງ / Direct","ໄວ ບໍ່ມີໜ້າຈໍ · ຕົວອັກສອນລາຕິນ/ໂຕເລກ — Instant, no dialog, Latin/numbers"],
             ].map(([v,title,desc])=>(
-              <button key={v} onClick={()=>savePrinter({mode:v})} style={{ textAlign:"left",padding:"12px 14px",borderRadius:10,cursor:"pointer",border:printerCfg.mode===v?"2px solid #16a34a":"1px solid #e5e7eb",background:printerCfg.mode===v?"#f0fdf4":"#fff" }}>
-                <div style={{ fontSize:13,fontWeight:700,color:printerCfg.mode===v?"#16a34a":"#374151" }}>{printerCfg.mode===v?"✓ ":""}{title}</div>
-                <div style={{ fontSize:11,color:"#6b7280",marginTop:2 }}>{desc}</div>
+              <button key={v} onClick={()=>savePrinter({mode:v})} style={{ textAlign:"left",padding:"12px 14px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",border:printerCfg.mode===v?"2px solid #16a34a":"1px solid var(--line,#e5e7eb)",background:printerCfg.mode===v?"#f0fdf4":"var(--card,#fff)" }}>
+                <div style={{ fontSize:13,fontWeight:700,color:printerCfg.mode===v?"var(--ok,#16a34a)":"var(--ink2,#374151)" }}>{printerCfg.mode===v?"✓ ":""}{title}</div>
+                <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginTop:2 }}>{desc}</div>
               </button>
             ))}
           </div>
@@ -4160,34 +4265,34 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
             const setPw = (v) => savePrinter({ printWidth: Math.min(PRINT_WIDTH_MAX, Math.max(PRINT_WIDTH_MIN, v)) });
             return (
               <div style={{ marginBottom:20 }}>
-                <div style={{ fontSize:13,fontWeight:600,marginBottom:4 }}>🔠 ຂະໜາດຕົວອັກສອນ / Text size <span style={{ fontWeight:400,color:"#9ca3af" }}>(Android Print)</span></div>
-                <div style={{ fontSize:11,color:"#6b7280",marginBottom:10,lineHeight:1.6 }}>ໜ້ອຍ = ຕົວອັກສອນໃຫຍ່ / Lower = bigger text · ຫຼາຍ = ຕົວອັກສອນນ້ອຍ / Higher = smaller text. <b>ໝາຍເຫດ:</b> ຄວາມກວ້າງເຕັມໜ້າເຈ້ຍ ຕັ້ງຢູ່ RawBT (Paper width = 80mm). Paper fill is set in RawBT, not here.</div>
+                <div style={{ fontSize:13,fontWeight:600,marginBottom:4 }}>🔠 ຂະໜາດຕົວອັກສອນ / Text size <span style={{ fontWeight:400,color:"var(--faint,#9ca3af)" }}>(Android Print)</span></div>
+                <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:10,lineHeight:1.6 }}>ໜ້ອຍ = ຕົວອັກສອນໃຫຍ່ / Lower = bigger text · ຫຼາຍ = ຕົວອັກສອນນ້ອຍ / Higher = smaller text. <b>ໝາຍເຫດ:</b> ຄວາມກວ້າງເຕັມໜ້າເຈ້ຍ ຕັ້ງຢູ່ RawBT (Paper width = 80mm). Paper fill is set in RawBT, not here.</div>
                 <div style={{ display:"flex",alignItems:"center",gap:10 }}>
-                  <button onClick={()=>setPw(pw - PRINT_WIDTH_STEP)} style={{ width:46,height:46,borderRadius:10,border:"1px solid #e5e7eb",background:"#fff",fontSize:22,fontWeight:700,cursor:"pointer" }}>−</button>
-                  <div style={{ flex:1,textAlign:"center",padding:"10px 0",borderRadius:10,background:"#f3f4f6",fontWeight:700,fontSize:18,fontFamily:"monospace" }}>{pw}px</div>
-                  <button onClick={()=>setPw(pw + PRINT_WIDTH_STEP)} style={{ width:46,height:46,borderRadius:10,border:"1px solid #e5e7eb",background:"#fff",fontSize:22,fontWeight:700,cursor:"pointer" }}>＋</button>
-                  <button onClick={()=>setPw(PRINTER_DEFAULT.printWidth)} title="Reset" style={{ padding:"0 12px",height:46,borderRadius:10,border:"1px solid #e5e7eb",background:"#fff",fontSize:12,fontWeight:600,cursor:"pointer",color:"#6b7280" }}>↺</button>
+                  <button onClick={()=>setPw(pw - PRINT_WIDTH_STEP)} style={{ width:46,height:46,borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",fontSize:22,fontWeight:700,cursor:"pointer" }}>−</button>
+                  <div style={{ flex:1,textAlign:"center",padding:"10px 0",borderRadius:"calc(10px * var(--r,1))",background:"var(--soft,#f3f4f6)",fontWeight:700,fontSize:18,fontFamily:"monospace" }}>{pw}px</div>
+                  <button onClick={()=>setPw(pw + PRINT_WIDTH_STEP)} style={{ width:46,height:46,borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",fontSize:22,fontWeight:700,cursor:"pointer" }}>＋</button>
+                  <button onClick={()=>setPw(PRINTER_DEFAULT.printWidth)} title="Reset" style={{ padding:"0 12px",height:46,borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",fontSize:12,fontWeight:600,cursor:"pointer",color:"var(--mute,#6b7280)" }}>↺</button>
                 </div>
               </div>
             );
           })()}
 
           {/* Test print */}
-          <button onClick={testPrint} style={{ width:"100%",padding:14,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14,marginBottom:20 }}>
+          <button onClick={testPrint} style={{ width:"100%",padding:14,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:14,marginBottom:20 }}>
             🧾 ທົດສອບພິມ / Test Print
           </button>
 
           {/* Setup guide */}
-          <div style={{ background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:10,padding:14 }}>
+          <div style={{ background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:"calc(10px * var(--r,1))",padding:14 }}>
             <div style={{ fontSize:13,fontWeight:700,color:"#1d4ed8",marginBottom:8 }}>📲 ການຕັ້ງຄ່າຄັ້ງທຳອິດ / One-time setup on the tablet</div>
-            <ol style={{ margin:0,paddingLeft:18,fontSize:12,color:"#374151",lineHeight:1.9 }}>
+            <ol style={{ margin:0,paddingLeft:18,fontSize:12,color:"var(--ink2,#374151)",lineHeight:1.9 }}>
               <li>ຕິດຕັ້ງແອັບ <b>RawBT</b> ຈາກ Google Play / Install <b>RawBT</b> from Google Play.</li>
               <li>ເປີດ Bluetooth ຂອງແທັບເລັດ ແລະ <b>ຈັບຄູ່ (pair)</b> ກັບ Xprinter / Pair the Xprinter in Android Bluetooth settings.</li>
               <li>ເປີດ RawBT → ເລືອກ Xprinter ເປັນເຄື່ອງພິມ / Open RawBT → select the Xprinter as its printer.</li>
               <li>ກັບມາທີ່ນີ້ ກົດ <b>ທົດສອບພິມ</b> / Come back here and tap <b>Test Print</b>.</li>
               <li>ຖ້າໃຊ້ "Android Print": ໃນໜ້າຈໍພິມ ເລືອກ <b>RawBT</b> ເປັນປາຍທາງ / In the print dialog pick <b>RawBT</b> as the destination.</li>
             </ol>
-            <div style={{ fontSize:11,color:"#6b7280",marginTop:10,lineHeight:1.6 }}>
+            <div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginTop:10,lineHeight:1.6 }}>
               ℹ️ ເບຣົາເຊີບໍ່ສາມາດຕໍ່ Bluetooth ໂດຍກົງ — RawBT ເປັນຕົວເຊື່ອມລະຫວ່າງແອັບ ກັບ Xprinter.<br/>
               A browser can't reach Bluetooth directly; RawBT bridges the app to your Xprinter.
             </div>
@@ -4196,9 +4301,9 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
       )}
 
       {tab==="notify"&&(
-        <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb" }}>
+        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:15,fontWeight:700,marginBottom:4 }}>🔔 ຕັ້ງຄ່າແຈ້ງເຕືອນ</div>
-          <div style={{ fontSize:13,color:"#6b7280",marginBottom:18 }}>Notification Settings — ຕັ້ງແຍກແຕ່ລະເຄື່ອງ / set per device</div>
+          <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:18 }}>Notification Settings — ຕັ້ງແຍກແຕ່ລະເຄື່ອງ / set per device</div>
 
           {/* Sale sound toggle */}
           {(() => {
@@ -4207,10 +4312,10 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
               <div style={{ marginBottom:20 }}>
                 <div style={{ fontSize:13,fontWeight:600,marginBottom:8 }}>🔔 ສຽງເມື່ອຂາຍ / Sale sound</div>
                 <div style={{ display:"flex",gap:8 }}>
-                  <button onClick={()=>{ stor.set("soundOn",!on); setSoundTick(t=>t+1); if(!on)playSaleSound(); }} style={{ flex:1,padding:"12px 10px",borderRadius:10,cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"#16a34a":"#e5e7eb",color:on?"#fff":"#374151" }}>{on?"🔔 ເປີດ / On":"🔕 ປິດ / Off"}</button>
-                  <button onClick={playSaleSound} style={{ padding:"12px 16px",borderRadius:10,cursor:"pointer",fontSize:13,fontWeight:600,border:"1px solid #e5e7eb",background:"#fff",color:"#374151" }}>▶️ ທົດສອບສຽງ / Test</button>
+                  <button onClick={()=>{ stor.set("soundOn",!on); setSoundTick(t=>t+1); if(!on)playSaleSound(); }} style={{ flex:1,padding:"12px 10px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"var(--ok,#16a34a)":"var(--line,#e5e7eb)",color:on?"#fff":"var(--ink2,#374151)" }}>{on?"🔔 ເປີດ / On":"🔕 ປິດ / Off"}</button>
+                  <button onClick={playSaleSound} style={{ padding:"12px 16px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:600,border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",color:"var(--ink2,#374151)" }}>▶️ ທົດສອບສຽງ / Test</button>
                 </div>
-                <div style={{ fontSize:11,color:"#9ca3af",marginTop:6 }}>ດັງໃນເຄື່ອງນີ້ ເມື່ອກົດຂາຍສຳເລັດ · Plays on this device when a sale is completed.</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:6 }}>ດັງໃນເຄື່ອງນີ້ ເມື່ອກົດຂາຍສຳເລັດ · Plays on this device when a sale is completed.</div>
               </div>
             );
           })()}
@@ -4221,14 +4326,14 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
             const perm = (typeof Notification!=="undefined") ? Notification.permission : "unsupported";
             return (
               <div style={{ marginBottom:20 }}>
-                <div style={{ fontSize:13,fontWeight:600,marginBottom:8 }}>📣 ແຈ້ງເຕືອນຂາຍ (ຈາກເຄື່ອງອື່ນ) / Sale alerts <span style={{ fontWeight:400,color:"#9ca3af" }}>(from other devices)</span></div>
+                <div style={{ fontSize:13,fontWeight:600,marginBottom:8 }}>📣 ແຈ້ງເຕືອນຂາຍ (ຈາກເຄື່ອງອື່ນ) / Sale alerts <span style={{ fontWeight:400,color:"var(--faint,#9ca3af)" }}>(from other devices)</span></div>
                 <div style={{ display:"flex",gap:8,flexWrap:"wrap" }}>
-                  <button onClick={()=>{ const nv=!on; stor.set("alertOn",nv); setSoundTick(t=>t+1); if(nv&&typeof Notification!=="undefined"&&Notification.permission==="default"){Notification.requestPermission().then(()=>setSoundTick(t=>t+1));} }} style={{ flex:1,minWidth:120,padding:"12px 10px",borderRadius:10,cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"#16a34a":"#e5e7eb",color:on?"#fff":"#374151" }}>{on?"📣 ເປີດ / On":"🔕 ປິດ / Off"}</button>
+                  <button onClick={()=>{ const nv=!on; stor.set("alertOn",nv); setSoundTick(t=>t+1); if(nv&&typeof Notification!=="undefined"&&Notification.permission==="default"){Notification.requestPermission().then(()=>setSoundTick(t=>t+1));} }} style={{ flex:1,minWidth:120,padding:"12px 10px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"var(--ok,#16a34a)":"var(--line,#e5e7eb)",color:on?"#fff":"var(--ink2,#374151)" }}>{on?"📣 ເປີດ / On":"🔕 ປິດ / Off"}</button>
                   {on && perm!=="granted" && perm!=="unsupported" && (
-                    <button onClick={()=>Notification.requestPermission().then(()=>setSoundTick(t=>t+1))} style={{ padding:"12px 14px",borderRadius:10,cursor:"pointer",fontSize:12,fontWeight:600,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309" }}>🔔 ອະນຸຍາດແຈ້ງເຕືອນ / Allow notifications</button>
+                    <button onClick={()=>Notification.requestPermission().then(()=>setSoundTick(t=>t+1))} style={{ padding:"12px 14px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:600,border:"1px solid #f59e0b",background:"#fffbeb",color:"#b45309" }}>🔔 ອະນຸຍາດແຈ້ງເຕືອນ / Allow notifications</button>
                   )}
                 </div>
-                <div style={{ fontSize:11,color:"#9ca3af",marginTop:6,lineHeight:1.5 }}>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:6,lineHeight:1.5 }}>
                   ເມື່ອເຄື່ອງອື່ນຂາຍ ຈະແຈ້ງເຕືອນຢູ່ໜ້າຈໍ + ສຽງ. ຖ້າອະນຸຍາດແຈ້ງເຕືອນ ຈະເຫັນເຖິງແມ່ນເປີດແອັບຄ້າງໄວ້ໃນພື້ນຫຼັງ.<br/>
                   Alerts on screen + sound when another device makes a sale. {perm==="granted"?"✓ OS notifications allowed.":perm==="denied"?"OS notifications blocked in browser settings.":""}
                 </div>
@@ -4244,7 +4349,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
               <div style={{ marginBottom:0 }}>
                 <div style={{ fontSize:13,fontWeight:600,marginBottom:8 }}>📲 Push (ເຖິງແມ່ນປິດແອັບ) / Push when app is closed</div>
                 {!supported ? (
-                  <div style={{ fontSize:12,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:8,padding:"10px 12px" }}>
+                  <div style={{ fontSize:12,color:"#b45309",background:"#fffbeb",border:"1px solid #fde68a",borderRadius:"calc(8px * var(--r,1))",padding:"10px 12px" }}>
                     ⚠️ ເຄື່ອງນີ້ບໍ່ຮອງຮັບ Push. ສຳລັບ iPhone: ຕ້ອງ “Add to Home Screen” ກ່ອນ (iOS 16.4+).<br/>
                     Not supported here. On iPhone, first <b>Add to Home Screen</b> and open from there (iOS 16.4+).
                   </div>
@@ -4255,11 +4360,11 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                       if(on){ await disablePush(getDeviceId()); stor.set("pushOn",false); setPushMsg("ປິດແລ້ວ / Push turned off."); }
                       else { const r=await enablePush(getDeviceId(), deviceLabel()); if(r.ok){ stor.set("pushOn",true); setPushMsg("✓ ເປີດແລ້ວ! ເຄື່ອງນີ້ຈະໄດ້ຮັບ push ເມື່ອມີການຂາຍ / Enabled — this device will get a push on every sale."); } else { setPushMsg(r.error==="denied"?"❌ ຖືກປະຕິເສດ (ອະນຸຍາດແຈ້ງເຕືອນໃນ browser ກ່ອນ) / Notification permission denied.":"❌ ຕັ້ງຄ່າບໍ່ໄດ້: "+r.error); } }
                       setSoundTick(t=>t+1);
-                    }} style={{ width:"100%",padding:"12px 10px",borderRadius:10,cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"#16a34a":"#e5e7eb",color:on?"#fff":"#374151" }}>{on?"📲 ເປີດຢູ່ / Push ON (tap to turn off)":"📲 ເປີດ Push / Enable push on this device"}</button>
-                    {pushMsg && <div style={{ fontSize:12,color:"#374151",marginTop:8,background:"#f3f4f6",borderRadius:8,padding:"8px 10px",lineHeight:1.5 }}>{pushMsg}</div>}
+                    }} style={{ width:"100%",padding:"12px 10px",borderRadius:"calc(10px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?"var(--ok,#16a34a)":"var(--line,#e5e7eb)",color:on?"#fff":"var(--ink2,#374151)" }}>{on?"📲 ເປີດຢູ່ / Push ON (tap to turn off)":"📲 ເປີດ Push / Enable push on this device"}</button>
+                    {pushMsg && <div style={{ fontSize:12,color:"var(--ink2,#374151)",marginTop:8,background:"var(--soft,#f3f4f6)",borderRadius:"calc(8px * var(--r,1))",padding:"8px 10px",lineHeight:1.5 }}>{pushMsg}</div>}
                   </>
                 )}
-                <div style={{ fontSize:11,color:"#9ca3af",marginTop:6,lineHeight:1.5 }}>ໄດ້ຮັບແຈ້ງເຕືອນເຖິງແມ່ນປິດແອັບ. ຕ້ອງເປີດຢູ່ແຕ່ລະເຄື່ອງ · Get notified even when the app is closed. Enable once per device.</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:6,lineHeight:1.5 }}>ໄດ້ຮັບແຈ້ງເຕືອນເຖິງແມ່ນປິດແອັບ. ຕ້ອງເປີດຢູ່ແຕ່ລະເຄື່ອງ · Get notified even when the app is closed. Enable once per device.</div>
               </div>
             );
           })()}
@@ -4281,7 +4386,7 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
   const [cat,setCat] = useState("ingredients");
   const amt = Number(amount)||0;
   const ok = amt > 0 && what.trim().length > 0;
-  const inp = { width:"100%",padding:"9px 11px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" };
+  const inp = { width:"100%",padding:"9px 11px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box" };
 
   const submit = () => {
     if (!ok) return;
@@ -4307,22 +4412,22 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
 
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:16 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:400,width:"100%" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:24,maxWidth:400,width:"100%" }}>
         <div style={{ fontSize:19,fontWeight:700,marginBottom:4 }}>{mi.icon} {mi.lao} / {mi.en}</div>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:16 }}>
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:16 }}>
           {kind==="spend"
             ? "ຫັກອອກຈາກເງິນສົດໃນກະ ແລະ ບັນທຶກເປັນລາຍຈ່າຍ · Reduces till cash and records an expense"
             : "ຫັກອອກຈາກເງິນສົດໃນກະ ແຕ່ບໍ່ແມ່ນລາຍຈ່າຍ · Reduces till cash, not a cost"}
         </div>
 
         <div style={{ marginBottom:12 }}>
-          <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ຈຳນວນ (₭)</div>
+          <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຈຳນວນ (₭)</div>
           <input type="number" inputMode="numeric" autoFocus value={amount} onChange={e=>setAmount(e.target.value)}
             placeholder="0" style={{ ...inp,fontSize:18,fontWeight:700 }} />
         </div>
 
         <div style={{ marginBottom:12 }}>
-          <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>
+          <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>
             {kind==="spend" ? "ຊື້ຫຍັງ / ຈ່າຍໃຫ້ໃຜ" : "ໝາຍເຫດ (ເອົາໄປໃສ)"}
           </div>
           <input value={what} onChange={e=>setWhat(e.target.value)}
@@ -4331,7 +4436,7 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
 
         {kind==="spend" && (
           <div style={{ marginBottom:16 }}>
-            <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ໝວດ / Category</div>
+            <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ໝວດ / Category</div>
             <select value={cat} onChange={e=>setCat(e.target.value)} style={inp}>
               {EXPENSE_CATS.variable.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
@@ -4339,9 +4444,9 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
         )}
 
         <div style={{ display:"flex",gap:8 }}>
-          <button onClick={onCancel} style={{ flex:1,padding:12,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
+          <button onClick={onCancel} style={{ flex:1,padding:12,background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
           <button onClick={submit} disabled={!ok}
-            style={{ flex:2,padding:12,background:ok?mi.tint:"#e5e7eb",color:ok?"#fff":"#9ca3af",border:"none",borderRadius:10,fontWeight:700,cursor:ok?"pointer":"default" }}>
+            style={{ flex:2,padding:12,background:ok?mi.tint:"var(--line,#e5e7eb)",color:ok?"#fff":"var(--faint,#9ca3af)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:ok?"pointer":"default" }}>
             ✓ ບັນທຶກ {amt>0?formatKip(amt):""}
           </button>
         </div>
@@ -4423,7 +4528,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
           <span>{t.icon} {t.full}</span><span>{(t.toTill?fmtCash:fmt)(t.amt)}</span>
         </div>
         {t.bank&&m.banks.map(x=>(
-          <div key={x.b} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,paddingLeft:14,fontSize:11,color:x.unknown?"#9ca3af":"#6b7280",fontStyle:x.unknown?"italic":"normal" }}>
+          <div key={x.b} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,paddingLeft:14,fontSize:11,color:x.unknown?"var(--faint,#9ca3af)":"var(--mute,#6b7280)",fontStyle:x.unknown?"italic":"normal" }}>
             <span>└ {x.b}</span><span>{fmt(x.amt)}</span>
           </div>
         ))}
@@ -4431,27 +4536,27 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
     );
     return (<>
       {now.map(row)}
-      <div style={{ display:"flex",justifyContent:"space-between",marginTop:2,marginBottom:2,paddingTop:5,borderTop:"1px solid #e5e7eb",fontWeight:700 }}>
-        <span>ລວມທີ່ໄດ້ຮັບແລ້ວ / Received</span><span style={{ color:"#16a34a" }}>{fmtCash(receivedNow)}</span>
+      <div style={{ display:"flex",justifyContent:"space-between",marginTop:2,marginBottom:2,paddingTop:5,borderTop:"1px solid var(--line,#e5e7eb)",fontWeight:700 }}>
+        <span>ລວມທີ່ໄດ້ຮັບແລ້ວ / Received</span><span style={{ color:"var(--ok,#16a34a)" }}>{fmtCash(receivedNow)}</span>
       </div>
       {/* Only on the review screens. The open shift keeps delivery in its own
           card so it is never mixed into the cashier's count. */}
       {showDelivery&&m.dl.length>0&&(
         <div style={{ marginTop:6,padding:"7px 9px",background:"#fdf2f8",borderRadius:6 }}>
-          <div style={{ fontSize:11,fontWeight:700,color:"#db2777",marginBottom:3 }}>🛵 ຍັງບໍ່ໄດ້ຮັບ / Not received yet</div>
+          <div style={{ fontSize:11,fontWeight:700,color:"var(--pink,#db2777)",marginBottom:3 }}>🛵 ຍັງບໍ່ໄດ້ຮັບ / Not received yet</div>
           {m.dl.map(x=>(
-            <div key={x.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:2,fontSize:11,color:"#6b7280" }}>
-              <span>{x.icon} {x.full} <span style={{ color:"#9ca3af" }}>({fmt(x.gross)} − ຄ່າຄອມ)</span></span>
-              <span style={{ fontWeight:600,color:"#db2777" }}>{fmt(x.payout)}</span>
+            <div key={x.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:2,fontSize:11,color:"var(--mute,#6b7280)" }}>
+              <span>{x.icon} {x.full} <span style={{ color:"var(--faint,#9ca3af)" }}>({fmt(x.gross)} − ຄ່າຄອມ)</span></span>
+              <span style={{ fontWeight:600,color:"var(--pink,#db2777)" }}>{fmt(x.payout)}</span>
             </div>
           ))}
-          <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #fbcfe8",paddingTop:3,fontWeight:700,color:"#db2777" }}>
+          <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #fbcfe8",paddingTop:3,fontWeight:700,color:"var(--pink,#db2777)" }}>
             <span>ລວມຈະໄດ້ຮັບ</span><span>{fmt(m.dlPayout)}</span>
           </div>
         </div>
       )}
       {showDelivery&&m.dl.length>0&&(
-        <div style={{ display:"flex",justifyContent:"space-between",marginTop:6,paddingTop:5,borderTop:"1px dashed #e5e7eb",fontSize:11,color:"#6b7280" }}>
+        <div style={{ display:"flex",justifyContent:"space-between",marginTop:6,paddingTop:5,borderTop:"1px dashed var(--line,#e5e7eb)",fontSize:11,color:"var(--mute,#6b7280)" }}>
           <span>ຂາຍລວມທັງໝົດ / All sales</span><span style={{ fontWeight:700 }}>{fmt(m.total)}</span>
         </div>
       )}
@@ -4474,43 +4579,43 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
     return sortDir==="desc"?bv-av:av-bv;
   });
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <h1 style={{ margin:"0 0 4px",fontSize:22,fontWeight:700 }}>🌗 ກະ / Shift</h1>
-      <div style={{ fontSize:13,color:"#6b7280",marginBottom:20 }}>ຄວບຄຸມ & ລາຍງານ</div>
-      <div style={{ background:"#fff",borderRadius:12,padding:20,border:"1px solid #e5e7eb",marginBottom:20 }}>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:20 }}>ຄວບຄຸມ & ລາຍງານ</div>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)",marginBottom:20 }}>
         {currentShift?(
           <>
             <div style={{ display:"flex",alignItems:"center",gap:12,marginBottom:14 }}>
               <span style={{ fontSize:36 }}>🟢</span>
-              <div><div style={{ fontSize:16,fontWeight:700,color:"#16a34a" }}>ກະກຳລັງເປີດ</div><div style={{ fontSize:13,color:"#6b7280" }}>{fmtDT(currentShift.openedAt)} · {currentShift.cashier}</div></div>
+              <div><div style={{ fontSize:16,fontWeight:700,color:"var(--ok,#16a34a)" }}>ກະກຳລັງເປີດ</div><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{fmtDT(currentShift.openedAt)} · {currentShift.cashier}</div></div>
             </div>
             {(()=>{ const m=moneyFor(currentShift); return (
-              <div style={{ background:"#f9f6f0",padding:12,borderRadius:8,marginBottom:14,fontSize:13 }}>
+              <div style={{ background:"var(--panel,#f9f6f0)",padding:12,borderRadius:"calc(8px * var(--r,1))",marginBottom:14,fontSize:13 }}>
                 <div style={{ fontSize:13,fontWeight:700,marginBottom:8 }}>💰 ສະຫຼຸບເງິນໃນກະ / Money this shift</div>
                 <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ເງິນເລີ່ມ</span><span>{formatKip(currentShift.openingCash)}</span></div>
                 {moneyLines(m, formatKip, false, KO)}
                 {/* One line only — the itemised list with its delete buttons is in
                     the cash-out box below, so repeating it here would just be noise. */}
                 {m.out>0&&(
-                  <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"#dc2626" }}>
+                  <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"var(--bad,#dc2626)" }}>
                     <span>− 💸 ເງິນອອກຈາກກະ</span><span>−{formatKip(m.out)}</span>
                   </div>
                 )}
-                <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #e5e7eb",paddingTop:6,marginTop:4,fontWeight:700 }}>
-                  <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"#16a34a" }}>{KO(m.expected)}</span>
+                <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:6,marginTop:4,fontWeight:700 }}>
+                  <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"var(--ok,#16a34a)" }}>{KO(m.expected)}</span>
                 </div>
-                {masked&&<div style={{ fontSize:12,color:"#6b7280",marginTop:4 }}>🔒 ຍອດເງິນສົດ ຈະເຫັນຫຼັງຈາກນັບເງິນຕອນປິດກະ</div>}
+                {masked&&<div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginTop:4 }}>🔒 ຍອດເງິນສົດ ຈະເຫັນຫຼັງຈາກນັບເງິນຕອນປິດກະ</div>}
               </div>
             ); })()}
 
             {/* Cash out of the till. Recorded as it happens by whoever is on duty —
                 otherwise the drawer is short at closing with nothing to explain it. */}
-            <div style={{ border:"1px solid #e5e7eb",borderRadius:10,padding:12,marginBottom:14 }}>
+            <div style={{ border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(10px * var(--r,1))",padding:12,marginBottom:14 }}>
               <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:openMoves.length?10:0 }}>
                 <div style={{ fontSize:13,fontWeight:700 }}>💸 ເງິນອອກຈາກກະ / Cash out</div>
                 <div style={{ display:"flex",gap:6 }}>
                   {CASH_MOVES.map(m=>(
-                    <button key={m.id} onClick={()=>setMoveModal(m.id)} style={{ padding:"7px 11px",background:"#fff",color:m.tint,border:`1px solid ${m.tint}55`,borderRadius:8,fontWeight:700,fontSize:12,cursor:"pointer" }}>
+                    <button key={m.id} onClick={()=>setMoveModal(m.id)} style={{ padding:"7px 11px",background:"var(--card,#fff)",color:m.tint,border:`1px solid ${m.tint}55`,borderRadius:"calc(8px * var(--r,1))",fontWeight:700,fontSize:12,cursor:"pointer" }}>
                       {m.icon} {m.lao}
                     </button>
                   ))}
@@ -4521,47 +4626,47 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                   {openMoves.map(mv=>{
                     const mi=moveInfo(moveKind(mv));
                     return (
-                      <div key={mv.id} style={{ display:"flex",alignItems:"center",gap:8,padding:"5px 0",borderTop:"1px solid #f3f4f6" }}>
+                      <div key={mv.id} style={{ display:"flex",alignItems:"center",gap:8,padding:"5px 0",borderTop:"1px solid var(--soft,#f3f4f6)" }}>
                         <span>{mi.icon}</span>
                         <div style={{ flex:1,minWidth:0 }}>
                           <div style={{ fontWeight:600 }}>{mv.name||mi.lao}</div>
-                          <div style={{ fontSize:11,color:"#9ca3af" }}>{fmtTime(mv.createdAt||mv.date)} · {mv.nameLao||mi.en}</div>
+                          <div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{fmtTime(mv.createdAt||mv.date)} · {mv.nameLao||mi.en}</div>
                         </div>
                         <span style={{ fontWeight:700,color:mi.tint }}>−{formatKip(mv.amount)}</span>
                         <button onClick={()=>{ if(confirm(`ລຶບ "${mv.name}" ${formatKip(mv.amount)}?`)) onDeleteMove(mv.id); }}
-                          title="ລຶບ / Remove" style={{ padding:"3px 6px",background:"#fee2e2",color:"#dc2626",border:"none",borderRadius:5,cursor:"pointer",fontSize:11 }}>🗑️</button>
+                          title="ລຶບ / Remove" style={{ padding:"3px 6px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(5px * var(--r,1))",cursor:"pointer",fontSize:11 }}>🗑️</button>
                       </div>
                     );
                   })}
-                  <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #e5e7eb",paddingTop:6,marginTop:4,fontWeight:700 }}>
-                    <span>ລວມອອກ</span><span style={{ color:"#dc2626" }}>−{formatKip(openSpent+openDropped)}</span>
+                  <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:6,marginTop:4,fontWeight:700 }}>
+                    <span>ລວມອອກ</span><span style={{ color:"var(--bad,#dc2626)" }}>−{formatKip(openSpent+openDropped)}</span>
                   </div>
                 </div>
               )}
             </div>
 
-            <button onClick={onClose} style={{ width:"100%",padding:14,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,fontSize:16,cursor:"pointer" }}>🔒 ປິດກະ</button>
+            <button onClick={onClose} style={{ width:"100%",padding:14,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:16,cursor:"pointer" }}>🔒 ປິດກະ</button>
 
             {(()=>{ const m=moneyFor(currentShift); if(m.dl.length===0) return null; return (
-              <div style={{ marginTop:14,border:"1px solid #fbcfe8",background:"#fdf2f8",borderRadius:10,padding:12 }}>
-                <div style={{ fontSize:13,fontWeight:700,color:"#db2777",marginBottom:2 }}>🛵 ແອັບສົ່ງ / Delivery apps</div>
-                <div style={{ fontSize:11,color:"#9ca3af",marginBottom:8 }}>
+              <div style={{ marginTop:14,border:"1px solid #fbcfe8",background:"#fdf2f8",borderRadius:"calc(10px * var(--r,1))",padding:12 }}>
+                <div style={{ fontSize:13,fontWeight:700,color:"var(--pink,#db2777)",marginBottom:2 }}>🛵 ແອັບສົ່ງ / Delivery apps</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginBottom:8 }}>
                   ບໍ່ຢູ່ໃນເງິນກະ · ບໍ່ຕ້ອງນັບຕອນປິດກະ — ແອັບຈະໂອນໃຫ້ພາຍຫຼັງ
                   <br/>Not in the till. Nothing to count at closing — the app pays later.
                 </div>
                 {m.dl.map(x=>(
                   <div key={x.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:3,fontSize:12 }}>
-                    <span>{x.icon} {x.full} <span style={{ color:"#9ca3af" }}>({formatKip(x.gross)} − ຄ່າຄອມ)</span></span>
-                    <span style={{ fontWeight:600,color:"#db2777" }}>{formatKip(x.payout)}</span>
+                    <span>{x.icon} {x.full} <span style={{ color:"var(--faint,#9ca3af)" }}>({formatKip(x.gross)} − ຄ່າຄອມ)</span></span>
+                    <span style={{ fontWeight:600,color:"var(--pink,#db2777)" }}>{formatKip(x.payout)}</span>
                   </div>
                 ))}
-                <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #fbcfe8",paddingTop:5,marginTop:2,fontWeight:700,color:"#db2777",fontSize:13 }}>
+                <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid #fbcfe8",paddingTop:5,marginTop:2,fontWeight:700,color:"var(--pink,#db2777)",fontSize:13 }}>
                   <span>ລວມຈະໄດ້ຮັບ / Owed to shop</span><span>{formatKip(m.dlPayout)}</span>
                 </div>
-                <div style={{ display:"flex",justifyContent:"space-between",marginTop:8,paddingTop:6,borderTop:"1px dashed #fbcfe8",fontSize:12,color:"#6b7280" }}>
+                <div style={{ display:"flex",justifyContent:"space-between",marginTop:8,paddingTop:6,borderTop:"1px dashed #fbcfe8",fontSize:12,color:"var(--mute,#6b7280)" }}>
                   <span>ຂາຍລວມທັງໝົດ (ລວມແອັບສົ່ງ) / All sales</span><span style={{ fontWeight:700 }}>{KO(m.total)}</span>
                 </div>
-                <div style={{ fontSize:10,color:"#9ca3af",marginTop:5 }}>ເຂົ້າ 📒 ບັນຊີ ອັດຕະໂນມັດ / Flows into the monthly accounts automatically</div>
+                <div style={{ fontSize:10,color:"var(--faint,#9ca3af)",marginTop:5 }}>ເຂົ້າ 📒 ບັນຊີ ອັດຕະໂນມັດ / Flows into the monthly accounts automatically</div>
               </div>
             ); })()}
           </>
@@ -4569,7 +4674,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
           <div style={{ textAlign:"center",padding:20 }}>
             <div style={{ fontSize:56,marginBottom:10 }}>🌅</div>
             <div style={{ fontSize:18,fontWeight:700,marginBottom:4 }}>ກະຍັງບໍ່ໄດ້ເປີດ</div>
-            <button onClick={onOpen} style={{ padding:"14px 32px",background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:16,cursor:"pointer",marginTop:14 }}>🌅 ເປີດກະ</button>
+            <button onClick={onOpen} style={{ padding:"14px 32px",background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:16,cursor:"pointer",marginTop:14 }}>🌅 ເປີດກະ</button>
           </div>
         )}
       </div>
@@ -4579,7 +4684,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
           onSubmit={(row)=>{ onAddMove(row); setMoveModal(null); }} />
       )}
       {staleOpen.length > 0 && (
-        <div style={{ background:"#fffbeb",border:"1px solid #fde68a",borderRadius:12,padding:16,marginBottom:16 }}>
+        <div style={{ background:"#fffbeb",border:"1px solid #fde68a",borderRadius:"calc(12px * var(--r,1))",padding:16,marginBottom:16 }}>
           <div style={{ fontSize:14,fontWeight:700,color:"#b45309",marginBottom:6 }}>
             ⚠️ ມີກະເກົ່າຍັງບໍ່ໄດ້ປິດ / {staleOpen.length} older shift{staleOpen.length>1?"s":""} left open
           </div>
@@ -4590,12 +4695,12 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
           {staleOpen.map(sh=>{
             const n=sales.filter(x=>!x.voided&&x.shiftId===sh.id).length;
             return (
-              <div key={sh.id} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",background:"#fff",borderRadius:8,padding:"10px 12px",marginBottom:8 }}>
+              <div key={sh.id} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",background:"var(--card,#fff)",borderRadius:"calc(8px * var(--r,1))",padding:"10px 12px",marginBottom:8 }}>
                 <div style={{ fontSize:13 }}>
                   <b>{fmtDate(sh.openedAt)}</b> · {sh.cashier}
-                  <div style={{ fontSize:11,color:"#9ca3af" }}>{fmtTime(sh.openedAt)} · {n} ໃບ</div>
+                  <div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{fmtTime(sh.openedAt)} · {n} ໃບ</div>
                 </div>
-                <button onClick={()=>onCloseStale&&onCloseStale(sh.id)} style={{ padding:"8px 14px",borderRadius:8,border:"none",background:"#1a1a2e",color:"#f4d03f",cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap" }}>🔒 ປິດກະນີ້ / Close it</button>
+                <button onClick={()=>onCloseStale&&onCloseStale(sh.id)} style={{ padding:"8px 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap" }}>🔒 ປິດກະນີ້ / Close it</button>
               </div>
             );
           })}
@@ -4606,30 +4711,30 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
       {/* Filters. The list is sorted by openedAt — the old code just reversed the
           array, which is sync-arrival order, so shifts closed on another device
           landed out of sequence. */}
-      <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",padding:12,marginBottom:12,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center" }}>
-        <button onClick={()=>setSortDir(sortDir==="desc"?"asc":"desc")} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap" }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",padding:12,marginBottom:12,display:"flex",gap:8,flexWrap:"wrap",alignItems:"center" }}>
+        <button onClick={()=>setSortDir(sortDir==="desc"?"asc":"desc")} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12,fontWeight:700,whiteSpace:"nowrap" }}>
           {sortDir==="desc"?"🔽 ໃໝ່ສຸດກ່ອນ / Newest":"🔼 ເກົ່າສຸດກ່ອນ / Oldest"}
         </button>
-        <select value={fCashier} onChange={e=>setFCashier(e.target.value)} style={{ padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12,background:"#fff",cursor:"pointer" }}>
+        <select value={fCashier} onChange={e=>setFCashier(e.target.value)} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12,background:"var(--card,#fff)",cursor:"pointer" }}>
           <option value="all">👥 ທຸກຄົນ / All staff</option>
           {shiftCashiers.map(c=><option key={c} value={c}>{c}</option>)}
         </select>
-        <input type="date" value={fFrom} onChange={e=>setFFrom(e.target.value)} title="ແຕ່ວັນທີ / From" style={{ padding:"7px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }} />
-        <span style={{ color:"#9ca3af",fontSize:12 }}>→</span>
-        <input type="date" value={fTo} onChange={e=>setFTo(e.target.value)} title="ຫາວັນທີ / To" style={{ padding:"7px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }} />
+        <input type="date" value={fFrom} onChange={e=>setFFrom(e.target.value)} title="ແຕ່ວັນທີ / From" style={{ padding:"7px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }} />
+        <span style={{ color:"var(--faint,#9ca3af)",fontSize:12 }}>→</span>
+        <input type="date" value={fTo} onChange={e=>setFTo(e.target.value)} title="ຫາວັນທີ / To" style={{ padding:"7px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }} />
         <label style={{ display:"flex",alignItems:"center",gap:6,fontSize:12,cursor:"pointer",whiteSpace:"nowrap" }}>
           <input type="checkbox" checked={hideEmpty} onChange={e=>setHideEmpty(e.target.checked)} /> ເຊື່ອງກະທີ່ບໍ່ມີບິນ / Hide empty
         </label>
         {(fCashier!=="all"||fFrom||fTo||hideEmpty)&&(
-          <button onClick={()=>{setFCashier("all");setFFrom("");setFTo("");setHideEmpty(false);}} style={{ padding:"8px 12px",borderRadius:8,border:"1px solid #fecaca",background:"#fef2f2",color:"#dc2626",cursor:"pointer",fontSize:12,fontWeight:600 }}>✕ ລ້າງ / Clear</button>
+          <button onClick={()=>{setFCashier("all");setFFrom("");setFTo("");setHideEmpty(false);}} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid #fecaca",background:"#fef2f2",color:"var(--bad,#dc2626)",cursor:"pointer",fontSize:12,fontWeight:600 }}>✕ ລ້າງ / Clear</button>
         )}
         <div style={{ marginLeft:"auto",display:"flex",alignItems:"center",gap:8 }}>
           <EyeToggle masked={masked} onToggle={onToggleNumbers} />
-          <span style={{ fontSize:12,color:"#6b7280",whiteSpace:"nowrap" }}>{visibleShifts.length} / {shifts.length} ກະ</span>
+          <span style={{ fontSize:12,color:"var(--mute,#6b7280)",whiteSpace:"nowrap" }}>{visibleShifts.length} / {shifts.length} ກະ</span>
         </div>
       </div>
 
-      {visibleShifts.length===0&&<div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",padding:24,textAlign:"center",color:"#9ca3af",fontSize:13 }}>ບໍ່ພົບກະຕາມເງື່ອນໄຂ / No shifts match these filters</div>}
+      {visibleShifts.length===0&&<div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",padding:24,textAlign:"center",color:"var(--faint,#9ca3af)",fontSize:13 }}>ບໍ່ພົບກະຕາມເງື່ອນໄຂ / No shifts match these filters</div>}
 
       {visibleShifts.map(sh=>{
         const m=moneyFor(sh);
@@ -4637,54 +4742,54 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
         const open=!sh.closedAt;
         const shMoves=m.moves, shOut=m.out;
         return(
-          <div key={sh.id} style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",marginBottom:8,overflow:"hidden" }}>
+          <div key={sh.id} style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",marginBottom:8,overflow:"hidden" }}>
             <div onClick={()=>setExpanded(expanded===sh.id?null:sh.id)} style={{ padding:"12px 16px",cursor:"pointer",display:"flex",alignItems:"center",gap:10 }}>
               <span style={{ fontSize:22 }}>{open?"🟢":"🔒"}</span>
               <div style={{ flex:1 }}>
-                <div style={{ fontSize:14,fontWeight:700 }}>{fmtDate(sh.openedAt)} · {sh.cashier}{open&&<span style={{ marginLeft:8,fontSize:10,background:"#dcfce7",color:"#16a34a",padding:"2px 6px",borderRadius:3 }}>ເປີດ</span>}</div>
-                <div style={{ fontSize:12,color:"#6b7280" }}>{fmtTime(sh.openedAt)}{sh.closedAt&&` → ${fmtTime(sh.closedAt)}`} · {ss.length} ໃບ</div>
+                <div style={{ fontSize:14,fontWeight:700 }}>{fmtDate(sh.openedAt)} · {sh.cashier}{open&&<span style={{ marginLeft:8,fontSize:10,background:"#dcfce7",color:"var(--ok,#16a34a)",padding:"2px 6px",borderRadius:3 }}>ເປີດ</span>}</div>
+                <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{fmtTime(sh.openedAt)}{sh.closedAt&&` → ${fmtTime(sh.closedAt)}`} · {ss.length} ໃບ</div>
               </div>
               <div style={{ textAlign:"right" }}>
                 {/* Two figures, each labelled. A single blended total invited the
                     question of whether the delivery money was already inside it. */}
-                <div style={{ fontSize:15,fontWeight:700,color:"#7c3aed" }}>{KS(sh,dlPayout>0?received:total)}</div>
-                {dlPayout>0&&<div style={{ fontSize:10,color:"#9ca3af",marginTop:-1 }}>ໄດ້ຮັບແລ້ວ</div>}
-                {dlPayout>0&&<div style={{ fontSize:12,fontWeight:700,color:"#db2777",marginTop:3 }}>🛵 {KS(sh,dlPayout)}</div>}
-                {dlPayout>0&&<div style={{ fontSize:10,color:"#9ca3af",marginTop:-1 }}>ພາຍຫຼັງ</div>}
-                {sh.variance!=null&&sh.variance!==0&&<div style={{ fontSize:11,marginTop:2,color:sh.variance>0?"#16a34a":"#dc2626" }}>{sh.variance>0?"+":""}{KS(sh,sh.variance)}</div>}
+                <div style={{ fontSize:15,fontWeight:700,color:"var(--price,#7c3aed)" }}>{KS(sh,dlPayout>0?received:total)}</div>
+                {dlPayout>0&&<div style={{ fontSize:10,color:"var(--faint,#9ca3af)",marginTop:-1 }}>ໄດ້ຮັບແລ້ວ</div>}
+                {dlPayout>0&&<div style={{ fontSize:12,fontWeight:700,color:"var(--pink,#db2777)",marginTop:3 }}>🛵 {KS(sh,dlPayout)}</div>}
+                {dlPayout>0&&<div style={{ fontSize:10,color:"var(--faint,#9ca3af)",marginTop:-1 }}>ພາຍຫຼັງ</div>}
+                {sh.variance!=null&&sh.variance!==0&&<div style={{ fontSize:11,marginTop:2,color:sh.variance>0?"var(--ok,#16a34a)":"var(--bad,#dc2626)" }}>{sh.variance>0?"+":""}{KS(sh,sh.variance)}</div>}
               </div>
-              <span style={{ color:"#9ca3af" }}>{expanded===sh.id?"▲":"▼"}</span>
+              <span style={{ color:"var(--faint,#9ca3af)" }}>{expanded===sh.id?"▲":"▼"}</span>
             </div>
             {expanded===sh.id&&(
-              <div style={{ padding:"14px 16px",borderTop:"1px solid #f3f4f6",background:"#f9f6f0" }}>
+              <div style={{ padding:"14px 16px",borderTop:"1px solid var(--soft,#f3f4f6)",background:"var(--panel,#f9f6f0)" }}>
                 <div style={{ display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:8,marginBottom:10 }}>
                   {[...tiles.map(t=>[`${t.icon} ${t.lao}`,t.amt,t.tint]),["🧾",ss.length,"#374151"]].map(([l,v,c])=>(
-                    <div key={l} style={{ background:"#fff",padding:8,borderRadius:7,textAlign:"center" }}>
-                      <div style={{ fontSize:11,color:"#6b7280" }}>{l}</div>
+                    <div key={l} style={{ background:"var(--card,#fff)",padding:8,borderRadius:"calc(7px * var(--r,1))",textAlign:"center" }}>
+                      <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{l}</div>
                       <div style={{ fontWeight:700,color:c,fontSize:12 }}>{typeof v==="number"&&l!=="🧾"?KS(sh,v):v}</div>
                     </div>
                   ))}
                 </div>
-                <div style={{ background:"#fff",padding:10,borderRadius:7,fontSize:12 }}>
+                <div style={{ background:"var(--card,#fff)",padding:10,borderRadius:"calc(7px * var(--r,1))",fontSize:12 }}>
                   {moneyLines(m, (v)=>KS(sh,v), true)}
-                  <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,borderTop:"1px solid #f3f4f6",paddingTop:5 }}><span>ເງິນເລີ່ມ</span><span>{KS(sh,sh.openingCash)}</span></div>
+                  <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,borderTop:"1px solid var(--soft,#f3f4f6)",paddingTop:5 }}><span>ເງິນເລີ່ມ</span><span>{KS(sh,sh.openingCash)}</span></div>
                   {shOut>0&&(<>
                     {shMoves.map(mv=>{
                       const mi=moveInfo(moveKind(mv));
                       return (
-                        <div key={mv.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:2,fontSize:11,color:"#9ca3af" }}>
+                        <div key={mv.id} style={{ display:"flex",justifyContent:"space-between",marginBottom:2,fontSize:11,color:"var(--faint,#9ca3af)" }}>
                           <span>{mi.icon} {mv.name||mi.lao}</span><span>−{KS(sh,mv.amount)}</span>
                         </div>
                       );
                     })}
-                    <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"#dc2626" }}><span>ລວມເງິນອອກ</span><span>−{KS(sh,shOut)}</span></div>
+                    <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"var(--bad,#dc2626)" }}><span>ລວມເງິນອອກ</span><span>−{KS(sh,shOut)}</span></div>
                   </>)}
                   {sh.closedAt&&<>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ຄາດວ່າ</span><span>{KS(sh,sh.expectedCash||0)}</span></div>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>{leftAtClose(sh)!=null?LEFT_MARK:"ນັບໄດ້"}</span><span style={{ fontWeight:700 }}>{KS(sh,sh.closingCash)}</span></div>
-                    <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px dashed #e5e7eb",paddingTop:4,fontWeight:700 }}><span>ສ່ວນຕ່າງ</span><span style={{ color:sh.variance>=0?"#16a34a":"#dc2626" }}>{sh.variance>=0?"+":""}{KS(sh,sh.variance)}</span></div>
+                    <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px dashed var(--line,#e5e7eb)",paddingTop:4,fontWeight:700 }}><span>ສ່ວນຕ່າງ</span><span style={{ color:sh.variance>=0?"var(--ok,#16a34a)":"var(--bad,#dc2626)" }}>{sh.variance>=0?"+":""}{KS(sh,sh.variance)}</span></div>
                   </>}
-                  {sh.notes&&<div style={{ marginTop:6,fontSize:11,color:"#6b7280",fontStyle:"italic" }}>📝 {sh.notes}</div>}
+                  {sh.notes&&<div style={{ marginTop:6,fontSize:11,color:"var(--mute,#6b7280)",fontStyle:"italic" }}>📝 {sh.notes}</div>}
                 </div>
               </div>
             )}
@@ -4810,29 +4915,29 @@ function ReportView({ sales, masked, onToggleNumbers }) {
     setTimeout(()=>printReport(html),50);
   };
 
-  const Card=({k,v,c})=>(<div style={{ background:"#fff",border:"1px solid #e5e7eb",borderRadius:12,padding:"12px 14px",flex:"1 1 140px",minWidth:140 }}><div style={{ fontSize:11,color:"#6b7280" }}>{k}</div><div style={{ fontSize:20,fontWeight:700,color:c||"#111827" }}>{v}</div></div>);
+  const Card=({k,v,c})=>(<div style={{ background:"var(--card,#fff)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(12px * var(--r,1))",padding:"12px 14px",flex:"1 1 140px",minWidth:140 }}><div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{k}</div><div style={{ fontSize:20,fontWeight:700,color:c||"#111827" }}>{v}</div></div>);
 
   return (
-    <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
+    <div style={{ padding:"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10,marginBottom:14 }}>
-        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📈 ລາຍງານ / Report</h1><div style={{ fontSize:13,color:"#6b7280" }}>ສະຫຼຸບການຂາຍ ແລະ ສິນຄ້າຂາຍດີ</div></div>
+        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📈 ລາຍງານ / Report</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>ສະຫຼຸບການຂາຍ ແລະ ສິນຄ້າຂາຍດີ</div></div>
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
           <EyeToggle masked={masked} onToggle={onToggleNumbers} />
-          <button onClick={doPrint} style={{ padding:"10px 18px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ / ບັນທຶກ PDF</button>
+          <button onClick={doPrint} style={{ padding:"10px 18px",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ / ບັນທຶກ PDF</button>
         </div>
       </div>
 
       {/* Period selector */}
       <div style={{ display:"flex",gap:6,flexWrap:"wrap",marginBottom:10 }}>
         {PERIODS.map(([v,l])=>(
-          <button key={v} onClick={()=>setPeriod(v)} style={{ padding:"7px 14px",borderRadius:20,border:"none",cursor:"pointer",fontSize:13,fontWeight:period===v?700:500,background:period===v?"#1a1a2e":"#fff",color:period===v?"#f4d03f":"#374151" }}>{l}</button>
+          <button key={v} onClick={()=>setPeriod(v)} style={{ padding:"7px 14px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",fontSize:13,fontWeight:period===v?700:500,background:period===v?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:period===v?"var(--gold,#f4d03f)":"var(--ink2,#374151)" }}>{l}</button>
         ))}
       </div>
       <div style={{ display:"flex",alignItems:"center",gap:10,marginBottom:18 }}>
-        {canNav&&<button onClick={()=>move(-1)} style={{ width:36,height:36,borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:16 }}>‹</button>}
-        <div style={{ fontSize:15,fontWeight:700,color:"#1a1a2e" }}>{label}</div>
-        {canNav&&<button onClick={()=>move(1)} style={{ width:36,height:36,borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:16 }}>›</button>}
-        {canNav&&<button onClick={()=>setAnchor(new Date())} style={{ padding:"7px 12px",borderRadius:8,border:"1px solid #e5e7eb",background:"#fff",cursor:"pointer",fontSize:12,color:"#6b7280" }}>ມື້ນີ້ / Now</button>}
+        {canNav&&<button onClick={()=>move(-1)} style={{ width:36,height:36,borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:16 }}>‹</button>}
+        <div style={{ fontSize:15,fontWeight:700,color:"var(--ink,#1a1a2e)" }}>{label}</div>
+        {canNav&&<button onClick={()=>move(1)} style={{ width:36,height:36,borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:16 }}>›</button>}
+        {canNav&&<button onClick={()=>setAnchor(new Date())} style={{ padding:"7px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12,color:"var(--mute,#6b7280)" }}>ມື້ນີ້ / Now</button>}
       </div>
 
       {/* Summary cards */}
@@ -4844,32 +4949,32 @@ function ReportView({ sales, masked, onToggleNumbers }) {
       </div>
 
       {/* Payment + extras */}
-      <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",padding:16,marginBottom:16 }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",padding:16,marginBottom:16 }}>
         <div style={{ fontSize:14,fontWeight:700,marginBottom:10 }}>💳 ຕາມການຈ່າຍ / By payment</div>
         {PAYMENTS.filter(m=>!m.free).map(m=>[`${m.icon} ${m.full}`,pay(m.id)]).filter(([,v])=>v>0).map(([l,v])=>(
-          <div key={l} style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid #f3f4f6",fontSize:14 }}>
-            <span>{l}</span><span style={{ fontWeight:700 }}>{K(v)}{revenue>0&&<span style={{ color:"#9ca3af",fontWeight:400,fontSize:12,marginLeft:6 }}>{((v/revenue)*100).toFixed(0)}%</span>}</span>
+          <div key={l} style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",borderBottom:"1px solid var(--soft,#f3f4f6)",fontSize:14 }}>
+            <span>{l}</span><span style={{ fontWeight:700 }}>{K(v)}{revenue>0&&<span style={{ color:"var(--faint,#9ca3af)",fontWeight:400,fontSize:12,marginLeft:6 }}>{((v/revenue)*100).toFixed(0)}%</span>}</span>
           </div>
         ))}
-        <div style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",fontSize:13,color:"#6b7280",marginTop:4 }}>
-          <span>ສ່ວນຫຼຸດ / Discount: <b style={{ color:"#dc2626" }}>-{K(discount)}</b></span>
+        <div style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",fontSize:13,color:"var(--mute,#6b7280)",marginTop:4 }}>
+          <span>ສ່ວນຫຼຸດ / Discount: <b style={{ color:"var(--bad,#dc2626)" }}>-{K(discount)}</b></span>
           <span>ຍົກເລີກ / Void: <b>{voids}</b> · FOC: <b>{foc}</b></span>
         </div>
         {dlFee>0&&(
-          <div style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",fontSize:13,borderTop:"1px solid #f3f4f6",marginTop:4 }}>
-            <span style={{ color:"#6b7280" }}>🛵 ຫັກຄ່າຄອມແອັບສົ່ງ · ຮ້ານໄດ້ຮັບ</span>
-            <span style={{ fontWeight:700,color:"#db2777" }}>{K(revenue-dlFee)}</span>
+          <div style={{ display:"flex",justifyContent:"space-between",padding:"6px 0",fontSize:13,borderTop:"1px solid var(--soft,#f3f4f6)",marginTop:4 }}>
+            <span style={{ color:"var(--mute,#6b7280)" }}>🛵 ຫັກຄ່າຄອມແອັບສົ່ງ · ຮ້ານໄດ້ຮັບ</span>
+            <span style={{ fontWeight:700,color:"var(--pink,#db2777)" }}>{K(revenue-dlFee)}</span>
           </div>
         )}
       </div>
 
       {/* Items sold */}
-      <div style={{ background:"#fff",borderRadius:12,border:"1px solid #e5e7eb",padding:16 }}>
+      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",padding:16 }}>
         <div style={{ fontSize:14,fontWeight:700,marginBottom:10 }}>🍞 ສິນຄ້າຂາຍ / Items sold ({items.length})</div>
-        {items.length===0?<div style={{ color:"#9ca3af",textAlign:"center",padding:20,fontSize:13 }}>ບໍ່ມີຂໍ້ມູນ / No data</div>:(
+        {items.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ບໍ່ມີຂໍ້ມູນ / No data</div>:(
           <div style={{ overflowX:"auto" }}>
             <table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
-              <thead><tr style={{ color:"#6b7280",textAlign:"left" }}>
+              <thead><tr style={{ color:"var(--mute,#6b7280)",textAlign:"left" }}>
                 <th style={{ padding:"6px 8px" }}>#</th><th style={{ padding:"6px 8px" }}>ສິນຄ້າ / Item</th>
                 <th style={{ padding:"6px 8px",textAlign:"right" }}>ຈຳນວນ / Qty</th>
                 <th style={{ padding:"6px 8px",textAlign:"right" }}>ລາຍຮັບ / Revenue</th>
@@ -4877,16 +4982,16 @@ function ReportView({ sales, masked, onToggleNumbers }) {
               </tr></thead>
               <tbody>
                 {items.map((it,i)=>(
-                  <tr key={it.name} style={{ borderTop:"1px solid #f3f4f6" }}>
-                    <td style={{ padding:"6px 8px",color:"#9ca3af" }}>{i+1}</td>
-                    <td style={{ padding:"6px 8px" }}>{it.emoji} {it.name} <span style={{ color:"#9ca3af" }}>{it.nameLao}</span></td>
+                  <tr key={it.name} style={{ borderTop:"1px solid var(--soft,#f3f4f6)" }}>
+                    <td style={{ padding:"6px 8px",color:"var(--faint,#9ca3af)" }}>{i+1}</td>
+                    <td style={{ padding:"6px 8px" }}>{it.emoji} {it.name} <span style={{ color:"var(--faint,#9ca3af)" }}>{it.nameLao}</span></td>
                     <td style={{ padding:"6px 8px",textAlign:"right",fontWeight:700 }}>{it.qty}</td>
-                    <td style={{ padding:"6px 8px",textAlign:"right",fontWeight:700,color:"#7c3aed" }}>{K(it.rev)}</td>
-                    <td style={{ padding:"6px 8px",textAlign:"right",color:"#6b7280" }}>{revenue?((it.rev/revenue)*100).toFixed(1):0}%</td>
+                    <td style={{ padding:"6px 8px",textAlign:"right",fontWeight:700,color:"var(--price,#7c3aed)" }}>{K(it.rev)}</td>
+                    <td style={{ padding:"6px 8px",textAlign:"right",color:"var(--mute,#6b7280)" }}>{revenue?((it.rev/revenue)*100).toFixed(1):0}%</td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr style={{ borderTop:"2px solid #1a1a2e",fontWeight:700 }}>
+              <tfoot><tr style={{ borderTop:"2px solid var(--bar,#1a1a2e)",fontWeight:700 }}>
                 <td></td><td style={{ padding:"8px" }}>ລວມ / Total</td>
                 <td style={{ padding:"8px",textAlign:"right" }}>{itemsSold}</td>
                 <td style={{ padding:"8px",textAlign:"right" }}>{K(revenue)}</td><td style={{ padding:"8px",textAlign:"right" }}>100%</td>
@@ -4976,20 +5081,20 @@ function PinPad({ title, sub, error, busy, onDone, onBack }) {
     const f = (e) => { if (e.target?.tagName === "INPUT") return; if (/^[0-9]$/.test(e.key)) add(e.key); else if (e.key === "Backspace") setPin(p => p.slice(0,-1)); else if (e.key === "Enter") { e.preventDefault(); go(); } };
     window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
   });
-  const key = (x, on, st) => <button key={x} aria-label={x} onClick={on} disabled={busy} style={{ height:58,borderRadius:12,border:"none",background:"rgba(255,255,255,0.12)",color:"#fff",fontSize:24,fontWeight:700,cursor:"pointer",fontFamily:"inherit",...st }}>{x}</button>;
+  const key = (x, on, st) => <button key={x} aria-label={x} onClick={on} disabled={busy} style={{ height:58,borderRadius:"calc(12px * var(--r,1))",border:"none",background:"rgba(255,255,255,0.12)",color:"#fff",fontSize:24,fontWeight:700,cursor:"pointer",fontFamily:"inherit",...st }}>{x}</button>;
   return (
     <div>
       <div style={{ fontSize:18,fontWeight:700,color:"#fff",textAlign:"center" }}>{title}</div>
       {sub && <div style={{ fontSize:13,color:"#d1d5db",textAlign:"center",marginTop:4 }}>{sub}</div>}
       <div aria-label="pin" style={{ display:"flex",justifyContent:"center",gap:10,height:16,margin:"16px 0 10px" }}>
-        {Array.from({ length:Math.max(4,pin.length) }, (_,i) => <span key={i} style={{ width:14,height:14,borderRadius:"50%",background:i<pin.length?"#f4d03f":"rgba(255,255,255,0.22)" }} />)}
+        {Array.from({ length:Math.max(4,pin.length) }, (_,i) => <span key={i} style={{ width:14,height:14,borderRadius:"50%",background:i<pin.length?"var(--hi,#f4d03f)":"rgba(255,255,255,0.22)" }} />)}
       </div>
       <div role="status" style={{ minHeight:20,fontSize:14,fontWeight:600,color:"#fca5a5",textAlign:"center",marginBottom:8 }}>{busy ? <span style={{ color:"#d1d5db" }}>ກຳລັງກວດ...</span> : error && !pin ? error : ""}</div>
       <div style={{ display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8 }}>
         {["1","2","3","4","5","6","7","8","9"].map(d => key(d, () => add(d)))}
         {key("⌫", () => setPin(p => p.slice(0,-1)))}
         {key("0", () => add("0"))}
-        {key("✓", go, { background:ok?"#f4d03f":"rgba(255,255,255,0.06)",color:ok?"#1a1a2e":"#6b7280" })}
+        {key("✓", go, { background:ok?"var(--hi,#f4d03f)":"rgba(255,255,255,0.06)",color:ok?"var(--ink,#1a1a2e)":"var(--mute,#6b7280)" })}
       </div>
       {onBack && <button onClick={onBack} disabled={busy} style={{ width:"100%",marginTop:12,padding:12,background:"none",border:"none",color:"#d1d5db",fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປ</button>}
     </div>
@@ -5025,31 +5130,31 @@ function LoginPanel({ info, me, refresh, onLogin, onCancel, onLogout }) {
   });
   const link = { width:"100%",marginTop:10,padding:12,background:"none",border:"none",color:"#d1d5db",fontSize:14,cursor:"pointer",fontFamily:"inherit" };
   return (
-    <div role="dialog" aria-label="login" style={{ position:"fixed",inset:0,zIndex:1200,background:"#1a1a2e",overflowY:"auto",fontFamily:"'Noto Sans Lao',sans-serif" }}>
+    <div role="dialog" aria-label="login" style={{ position:"fixed",inset:0,zIndex:1200,background:"var(--bar,#1a1a2e)",overflowY:"auto",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)"}}>
       <div style={{ minHeight:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box" }}>
         <div style={{ textAlign:"center",marginBottom:18 }}>
           <span style={{ fontSize:30 }}>🥐</span>
-          <div style={{ fontSize:20,fontWeight:700,color:"#f4d03f",letterSpacing:2 }}>PAN PAN BAKE</div>
+          <div style={{ fontSize:20,fontWeight:700,color:"var(--gold,#f4d03f)",letterSpacing:2 }}>PAN PAN BAKE</div>
         </div>
         <div style={{ width:"100%",maxWidth:step==="pick"?460:320 }}>
           {step==="pick" && (<>
             <div style={{ fontSize:18,fontWeight:700,color:"#fff",textAlign:"center",marginBottom:14 }}>{people.length?"ໃຜກຳລັງໃຊ້?":"ເຂົ້າສູ່ລະບົບ"}</div>
             <div style={{ display:"flex",flexWrap:"wrap",justifyContent:"center",gap:10 }}>
               {people.map(x => (
-                <button key={x.id} onClick={()=>{ setWho(x); setErr(""); setStep("pin"); }} style={{ padding:"16px 8px",borderRadius:14,border:me?.id===x.id?"2px solid #f4d03f":"2px solid transparent",background:"rgba(255,255,255,0.1)",color:"#fff",cursor:"pointer",fontFamily:"inherit",minHeight:78,width:140 }}>
+                <button key={x.id} onClick={()=>{ setWho(x); setErr(""); setStep("pin"); }} style={{ padding:"16px 8px",borderRadius:"calc(14px * var(--r,1))",border:me?.id===x.id?"2px solid var(--hi,#f4d03f)":"2px solid transparent",background:"rgba(255,255,255,0.1)",color:"#fff",cursor:"pointer",fontFamily:"inherit",minHeight:78,width:140 }}>
                   <div style={{ fontSize:17,fontWeight:700,overflowWrap:"anywhere" }}>{x.name}</div>
                   <div style={{ fontSize:12,color:ROLE_TINT[x.role],marginTop:3 }}>{ROLES[x.role]?.label}</div>
                 </button>
               ))}
             </div>
-            {info?.setup && <div style={{ background:"rgba(244,208,63,0.12)",border:"1px solid #f4d03f",borderRadius:14,padding:16 }}>
-              <div style={{ color:"#fde68a",fontSize:14,marginBottom:10 }}>ຕັ້ງລະຫັດເຈົ້າຂອງຄັ້ງທຳອິດ: ໃສ່ຊື່ຂອງທ່ານ</div>
-              <input aria-label="owner name" value={name} onChange={e=>setName(e.target.value)} maxLength={40} placeholder="ຊື່" style={{ width:"100%",padding:12,borderRadius:10,border:"none",fontSize:16,boxSizing:"border-box",marginBottom:10 }} />
-              <button disabled={!name.trim()} onClick={()=>{ setWho("claim"); setErr(""); setStep("new1"); }} style={{ width:"100%",padding:13,borderRadius:10,border:"none",background:name.trim()?"#f4d03f":"#4b5563",color:"#1a1a2e",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>ຕໍ່ໄປ → ຕັ້ງ PIN</button>
+            {info?.setup && <div style={{ background:"rgba(244,208,63,0.12)",border:"1px solid var(--hi,#f4d03f)",borderRadius:"calc(14px * var(--r,1))",padding:16 }}>
+              <div style={{ color:"var(--gold,#fde68a)",fontSize:14,marginBottom:10 }}>ຕັ້ງລະຫັດເຈົ້າຂອງຄັ້ງທຳອິດ: ໃສ່ຊື່ຂອງທ່ານ</div>
+              <input aria-label="owner name" value={name} onChange={e=>setName(e.target.value)} maxLength={40} placeholder="ຊື່" style={{ width:"100%",padding:12,borderRadius:"calc(10px * var(--r,1))",border:"none",fontSize:16,boxSizing:"border-box",marginBottom:10 }} />
+              <button disabled={!name.trim()} onClick={()=>{ setWho("claim"); setErr(""); setStep("new1"); }} style={{ width:"100%",padding:13,borderRadius:"calc(10px * var(--r,1))",border:"none",background:name.trim()?"var(--hi,#f4d03f)":"#4b5563",color:"var(--ink,#1a1a2e)",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>ຕໍ່ໄປ → ຕັ້ງ PIN</button>
             </div>}
             {!people.length && !info?.setup && <div style={{ color:"#d1d5db",fontSize:14,textAlign:"center",lineHeight:1.7 }}>{info?"ຍັງບໍ່ໄດ້ຕັ້ງຜູ້ໃຊ້ — ແຈ້ງເຈົ້າຂອງ":"ກຳລັງໂຫຼດ... ຕ້ອງມີອິນເຕີເນັດສຳລັບຄັ້ງທຳອິດ"}<br/><button onClick={refresh} style={{ ...link,width:"auto" }}>🔄 ລອງໃໝ່</button></div>}
             {me?.id && people.some(x=>x.id===me.id) && <button onClick={()=>{ setWho({ ...me,change:true }); setErr(""); setStep("pin"); }} style={link}>🔑 ປ່ຽນ PIN ຂອງ {me.name}</button>}
-            {onCancel && <button onClick={onCancel} style={{ ...link,background:"rgba(255,255,255,0.1)",borderRadius:12,color:"#fff",fontWeight:700 }}>← ກັບໄປຂາຍຕໍ່</button>}
+            {onCancel && <button onClick={onCancel} style={{ ...link,background:"rgba(255,255,255,0.1)",borderRadius:"calc(12px * var(--r,1))",color:"#fff",fontWeight:700 }}>← ກັບໄປຂາຍຕໍ່</button>}
             {onLogout && people.length>0 && <button onClick={onLogout} style={link}>🔓 ອອກຈາກລະບົບ</button>}
           </>)}
           {step==="pin" && <PinPad key="pin" title={who.name} sub={who.change?"ໃສ່ PIN ປັດຈຸບັນ":"ໃສ່ PIN ແລ້ວກົດ ✓"} error={err} busy={busy} onDone={enter} onBack={reset} />}
@@ -5070,9 +5175,9 @@ function OwnerAsk({ owners, title, onOk, onCancel }) {
     if (x.ok && x.role==="owner" && !x.must_change) onOk({ id, pin, name:x.name }); else setErr(whyText(x.ok ? { why:x.must_change?"must_change":"not_owner" } : x)); };
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",zIndex:1150,display:"flex",alignItems:"center",justifyContent:"center",padding:12 }}>
-      <div role="dialog" aria-label="owner pin" style={{ background:"#1a1a2e",borderRadius:18,padding:22,width:"100%",maxWidth:340,boxSizing:"border-box",maxHeight:"96vh",overflowY:"auto" }}>
-        {!owners.length ? (<><div style={{ color:"#fff",fontSize:15,textAlign:"center",lineHeight:1.7 }}>ເຈົ້າຂອງຍັງບໍ່ໄດ້ຕັ້ງ PIN</div><button onClick={onCancel} style={{ width:"100%",marginTop:12,padding:12,borderRadius:10,border:"none",fontWeight:700,cursor:"pointer" }}>ປິດ</button></>) : (<>
-          {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:20,border:"none",background:id===o.id?"#f4d03f":"rgba(255,255,255,0.12)",color:id===o.id?"#1a1a2e":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
+      <div role="dialog" aria-label="owner pin" style={{ background:"var(--bar,#1a1a2e)",borderRadius:"calc(18px * var(--r,1))",padding:22,width:"100%",maxWidth:340,boxSizing:"border-box",maxHeight:"96vh",overflowY:"auto" }}>
+        {!owners.length ? (<><div style={{ color:"#fff",fontSize:15,textAlign:"center",lineHeight:1.7 }}>ເຈົ້າຂອງຍັງບໍ່ໄດ້ຕັ້ງ PIN</div><button onClick={onCancel} style={{ width:"100%",marginTop:12,padding:12,borderRadius:"calc(10px * var(--r,1))",border:"none",fontWeight:700,cursor:"pointer" }}>ປິດ</button></>) : (<>
+          {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:"calc(20px * var(--r,1))",border:"none",background:id===o.id?"var(--hi,#f4d03f)":"rgba(255,255,255,0.12)",color:id===o.id?"var(--ink,#1a1a2e)":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
           <PinPad title={title} sub={`PIN ຂອງ ${owners.find(o=>o.id===id)?.name||"ເຈົ້າຂອງ"}`} error={err} busy={busy} onDone={go} onBack={onCancel} />
         </>)}
       </div>
@@ -5089,16 +5194,16 @@ function PeopleTab({ staff, info, refresh, me, onOpenLogin }) {
   const [extra, setExtra] = useState("");
   useEffect(() => { refresh(); }, []);
   const people = info?.people || [], owners = people.filter(x => x.role==="owner" && x.ready);
-  const box = { background:"#fff",borderRadius:14,padding:18,border:"1px solid #e5e7eb",marginBottom:14 };
-  const bt = (bg,fg) => ({ padding:"10px 14px",borderRadius:10,border:"none",background:bg,color:fg,fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit" });
+  const box = { background:"var(--card,#fff)",borderRadius:"calc(14px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:14 };
+  const bt = (bg,fg) => ({ padding:"10px 14px",borderRadius:"calc(10px * var(--r,1))",border:"none",background:bg,color:fg,fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit" });
   if (!owners.length) return (
     <div style={box}>
       <div style={{ fontSize:16,fontWeight:700,marginBottom:6 }}>🔑 ຊື່ ແລະ PIN ສ່ວນຕົວ</div>
-      <div style={{ fontSize:13,color:"#6b7280",marginBottom:12,lineHeight:1.7 }}>{info?.setup?"ເລີ່ມຈາກຕັ້ງ PIN ຂອງເຈົ້າຂອງ":"ຍັງບໍ່ໄດ້ເປີດໃຫ້ຕັ້ງຄ່າ"}</div>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:12,lineHeight:1.7 }}>{info?.setup?"ເລີ່ມຈາກຕັ້ງ PIN ຂອງເຈົ້າຂອງ":"ຍັງບໍ່ໄດ້ເປີດໃຫ້ຕັ້ງຄ່າ"}</div>
       {info?.setup ? <button onClick={onOpenLogin} style={bt("#1a1a2e","#f4d03f")}>ຕັ້ງ PIN ເຈົ້າຂອງ →</button> : <button onClick={refresh} style={bt("#f3f4f6","#374151")}>🔄 ກວດອີກຄັ້ງ</button>}
     </div>
   );
-  if (!key) return <div style={{ ...box,background:"#1a1a2e",maxWidth:340 }}><OwnerInline owners={owners} me={me} onOk={setKey} /></div>;
+  if (!key) return <div style={{ ...box,background:"var(--bar,#1a1a2e)",maxWidth:340 }}><OwnerInline owners={owners} me={me} onOk={setKey} /></div>;
   const call = async (fn, args, done) => {
     if (busy) return; setBusy(true); setMsg(null);
     const x = await posRpc(fn, { p_owner:key.id, p_owner_pin:key.pin, ...args });
@@ -5111,23 +5216,23 @@ function PeopleTab({ staff, info, refresh, me, onOpenLogin }) {
   const list = [...people, ...staff.filter(p => !p.deleted && p.active!==false && !people.some(x=>x.id===p.id)).map(p => ({ id:p.id, name:String(label(p)||"").trim(), role:null, job:p.position }))];
   return (
     <div style={{ maxWidth:760 }}>
-      {msg && <div role="status" style={{ ...box,padding:12,fontSize:14,fontWeight:600,color:msg.bad?"#b91c1c":"#15803d",background:msg.bad?"#fef2f2":"#f0fdf4" }}>{msg.text}</div>}
-      {temp && <div role="alert" style={{ ...box,background:"#fffbeb",border:"2px solid #f4d03f" }}>
+      {msg && <div role="status" style={{ ...box,padding:12,fontSize:14,fontWeight:600,color:msg.bad?"#b91c1c":"var(--ok2,#15803d)",background:msg.bad?"#fef2f2":"#f0fdf4" }}>{msg.text}</div>}
+      {temp && <div role="alert" style={{ ...box,background:"#fffbeb",border:"2px solid var(--hi,#f4d03f)" }}>
         <div style={{ fontSize:14 }}>PIN ຊົ່ວຄາວຂອງ <b>{temp.name}</b> (ສະແດງຄັ້ງດຽວ)</div>
         <div style={{ fontSize:34,fontWeight:700,letterSpacing:8,margin:"4px 0" }}>{temp.pin}</div>
-        <div style={{ fontSize:13,color:"#6b7280",marginBottom:10 }}>ບອກສະເພາະ {temp.name}. ຕອນເຂົ້າຄັ້ງທຳອິດ ຕ້ອງຕັ້ງ PIN ຂອງຕົນເອງ.</div>
+        <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:10 }}>ບອກສະເພາະ {temp.name}. ຕອນເຂົ້າຄັ້ງທຳອິດ ຕ້ອງຕັ້ງ PIN ຂອງຕົນເອງ.</div>
         <button onClick={()=>setTemp(null)} style={bt("#1a1a2e","#f4d03f")}>ຈົດແລ້ວ ✓</button>
       </div>}
       <div style={box}>
         <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>🔑 ໃຜໃຊ້ POS ໄດ້</div>
-        <div style={{ fontSize:13,color:"#6b7280",marginBottom:10,lineHeight:1.7 }}>ພະນັກງານ: ຂາຍ, ກະ, ຜະລິດ, ບິນມື້ນີ້ · ຜູ້ຈັດການ: ເບິ່ງບິນທັງໝົດ, ບັນຊີ, ຈັດການເມນູ · ເຈົ້າຂອງ: ທຸກຢ່າງ</div>
+        <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:10,lineHeight:1.7 }}>ພະນັກງານ: ຂາຍ, ກະ, ຜະລິດ, ບິນມື້ນີ້ · ຜູ້ຈັດການ: ເບິ່ງບິນທັງໝົດ, ບັນຊີ, ຈັດການເມນູ · ເຈົ້າຂອງ: ທຸກຢ່າງ</div>
         {list.map(x => (
-          <div key={x.id} data-person={x.name} style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",padding:"10px 0",borderTop:"1px solid #f3f4f6" }}>
+          <div key={x.id} data-person={x.name} style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",padding:"10px 0",borderTop:"1px solid var(--soft,#f3f4f6)" }}>
             <div style={{ flex:"1 1 130px",minWidth:0 }}>
               <div style={{ fontSize:15,fontWeight:700 }}>{x.name}</div>
-              <div style={{ fontSize:12,color:"#6b7280" }}>{x.role?(x.ready?"ໃຊ້ໄດ້":"ຍັງບໍ່ມີ PIN"):(x.job||"ຍັງບໍ່ໃຊ້ POS")}</div>
+              <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{x.role?(x.ready?"ໃຊ້ໄດ້":"ຍັງບໍ່ມີ PIN"):(x.job||"ຍັງບໍ່ໃຊ້ POS")}</div>
             </div>
-            <select aria-label={`role ${x.name}`} disabled={busy} value={x.role||""} onChange={e=>{ const v=e.target.value; if (!v) { if (window.confirm(`ບໍ່ໃຫ້ ${x.name} ໃຊ້ POS ອີກ?`)) save(x,{ active:false }); } else save(x,{ role:v }, x.role?null:newPin()); }} style={{ padding:"10px 8px",borderRadius:10,border:"1px solid #d1d5db",fontSize:14,background:"#fff" }}>
+            <select aria-label={`role ${x.name}`} disabled={busy} value={x.role||""} onChange={e=>{ const v=e.target.value; if (!v) { if (window.confirm(`ບໍ່ໃຫ້ ${x.name} ໃຊ້ POS ອີກ?`)) save(x,{ active:false }); } else save(x,{ role:v }, x.role?null:newPin()); }} style={{ padding:"10px 8px",borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:14,background:"var(--card,#fff)" }}>
               <option value="">ບໍ່ໃຊ້ POS</option>
               {Object.entries(ROLES).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}
             </select>
@@ -5135,13 +5240,13 @@ function PeopleTab({ staff, info, refresh, me, onOpenLogin }) {
           </div>
         ))}
         <div style={{ display:"flex",gap:8,marginTop:12 }}>
-          <input aria-label="other name" value={extra} onChange={e=>setExtra(e.target.value)} maxLength={40} placeholder="ເພີ່ມຄົນອື່ນ: ຊື່" style={{ flex:1,minWidth:0,padding:10,borderRadius:10,border:"1px solid #d1d5db",fontSize:14 }} />
+          <input aria-label="other name" value={extra} onChange={e=>setExtra(e.target.value)} maxLength={40} placeholder="ເພີ່ມຄົນອື່ນ: ຊື່" style={{ flex:1,minWidth:0,padding:10,borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:14 }} />
           <button disabled={!extra.trim()||busy} onClick={()=>{ const n=extra.trim(); setExtra(""); save({ id:"p-"+genId(), name:n, role:"cashier" },{}, newPin()); }} style={bt(extra.trim()?"#1a1a2e":"#e5e7eb",extra.trim()?"#f4d03f":"#9ca3af")}>+ ເພີ່ມ</button>
         </div>
       </div>
       <div style={{ ...box,border:info.enforce?"2px solid #86efac":"2px solid #fcd34d" }}>
         <div style={{ fontSize:15,fontWeight:700,marginBottom:6 }}>{info.enforce?"✅ ທຸກເຄື່ອງໃຊ້ຊື່ສ່ວນຕົວແລ້ວ":"ຂັ້ນຕອນສຸດທ້າຍ: ເລີ່ມໃຊ້ທຸກເຄື່ອງ"}</div>
-        {!info.enforce && <><div style={{ fontSize:13,color:"#6b7280",marginBottom:10,lineHeight:1.7 }}>ເມື່ອທຸກຄົນມີ PIN ແລ້ວ ກົດປຸ່ມນີ້. ເຄື່ອງທີ່ຍັງໃຊ້ແບບເກົ່າ ຈະໃຫ້ເລືອກຊື່ ພາຍໃນ 5 ນາທີ (ຫຼັງຂາຍບິນທີ່ຄ້າງຢູ່ແລ້ວ).</div>
+        {!info.enforce && <><div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:10,lineHeight:1.7 }}>ເມື່ອທຸກຄົນມີ PIN ແລ້ວ ກົດປຸ່ມນີ້. ເຄື່ອງທີ່ຍັງໃຊ້ແບບເກົ່າ ຈະໃຫ້ເລືອກຊື່ ພາຍໃນ 5 ນາທີ (ຫຼັງຂາຍບິນທີ່ຄ້າງຢູ່ແລ້ວ).</div>
         <button disabled={busy} onClick={()=>{ if (window.confirm("ເລີ່ມໃຊ້ຊື່ສ່ວນຕົວທຸກເຄື່ອງ?")) call("pos_enforce",{ p_on:true },()=>setMsg({ text:"ເລີ່ມໃຊ້ແລ້ວ ✓" })); }} style={bt("#16a34a","#fff")}>ເລີ່ມໃຊ້ຊື່ສ່ວນຕົວ</button></>}
       </div>
     </div>
@@ -5153,12 +5258,18 @@ function OwnerInline({ owners, me, onOk }) {
   const [busy, setBusy] = useState(false);
   const go = async (pin) => { setBusy(true); setErr(""); const x = await posRpc("pos_login", { p_id:id, p_pin:pin }); setBusy(false); if (x.ok && x.role==="owner" && !x.must_change) onOk({ id, pin }); else setErr(whyText(x.ok?{ why:"must_change" }:x)); };
   return <>
-    {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:20,border:"none",background:id===o.id?"#f4d03f":"rgba(255,255,255,0.12)",color:id===o.id?"#1a1a2e":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
+    {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:"calc(20px * var(--r,1))",border:"none",background:id===o.id?"var(--hi,#f4d03f)":"rgba(255,255,255,0.12)",color:id===o.id?"var(--ink,#1a1a2e)":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
     <PinPad title="🔑 ຈັດການຜູ້ໃຊ້" sub={`ໃສ່ PIN ຂອງ ${owners.find(o=>o.id===id)?.name}`} error={err} busy={busy} onDone={go} />
   </>;
 }
 
 export default function App() {
+  const [look, setLookRaw] = useState(() => { const v = stor.get("look", "classic"); return LOOKS.some(l => l.id===v) ? v : "classic"; });
+  const setLook = (v) => { stor.set("look", v); setLookRaw(v); };
+  useLayoutEffect(() => { applyLook(look); }, [look]);
+  return <Look.Provider value={{ look, setLook }}><PosApp /></Look.Provider>;
+}
+function PosApp() {
   // Restore the saved login session so a refresh / accidental reload does NOT
   // log the user out. Stays logged in until they explicitly tap the 🔓 logout.
   // A plain role name is a login from before personal PINs; it keeps working until
@@ -5679,12 +5790,12 @@ export default function App() {
     const sz = small ? 26 : 30;
     return (
       <button key={m} onClick={()=>switchMode(m)} title={label} style={{
-        width:sz,height:sz,minWidth:sz,borderRadius:6,border:"none",cursor:"pointer",
-        background: active ? "#f4d03f" : "rgba(255,255,255,0.1)",
-        color: active ? "#1a1a2e" : "#9ca3af",
+        width:sz,height:sz,minWidth:sz,borderRadius:"calc(6px * var(--r,1))",border:"none",cursor:"pointer",
+        background: active ? "var(--hi,#f4d03f)" : "rgba(255,255,255,0.1)",
+        color: active ? "var(--ink,#1a1a2e)" : "var(--nav,#9ca3af)",
         fontSize: small ? 11 : 13, padding:0, boxSizing:"border-box",
         display:"flex",alignItems:"center",justifyContent:"center"
-      }}>{icon}</button>
+      }}><Ico n={m} e={icon} s={(small?14:16)+(m==="phone"?-3:m==="tablet"?4:2)} /></button>
     );
   };
 
@@ -5696,8 +5807,8 @@ export default function App() {
       {saleAlert && (
         <div onClick={()=>setSaleAlert(null)} style={{
           position:"fixed", top:16, left:"50%", transform:"translateX(-50%)", zIndex:1000,
-          background:"#16a34a", color:"#fff", fontFamily:"'Noto Sans Lao',sans-serif",
-          padding:"12px 20px", borderRadius:12, boxShadow:"0 6px 20px rgba(0,0,0,0.25)",
+          background:"var(--ok,#16a34a)", color:"#fff", fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",
+          padding:"12px 20px", borderRadius:"calc(12px * var(--r,1))", boxShadow:"0 6px 20px rgba(0,0,0,0.25)",
           fontSize:15, fontWeight:700, cursor:"pointer", maxWidth:"92%", textAlign:"center",
         }}>🔔 ຂາຍໃໝ່ / New sale &nbsp;·&nbsp; {saleAlert.text}</div>
       )}
@@ -5716,11 +5827,11 @@ export default function App() {
 
   /* ── PHONE layout: top header + content + bottom tab bar ── */
   if (mode === "phone") return (
-    <div style={{ display:"flex",flexDirection:"column",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",overflow:"hidden" }}>
-      <div style={{ position:"fixed",top:0,left:0,right:0,height:"calc(44px + env(safe-area-inset-top, 0px))",background:"#1a1a2e",display:"flex",alignItems:"flex-end",justifyContent:"space-between",padding:"0 12px",paddingTop:"env(safe-area-inset-top, 0px)",paddingBottom:8,zIndex:200,borderBottom:"1px solid rgba(255,255,255,0.06)",flexShrink:0,boxSizing:"border-box" }}>
+    <div style={{ display:"flex",flexDirection:"column",width:"100%",height:"100vh",fontFamily:"var(--font,'Noto Sans Lao','Segoe UI',sans-serif)",overflow:"hidden" }}>
+      <div style={{ position:"fixed",top:0,left:0,right:0,height:"calc(44px + env(safe-area-inset-top, 0px))",background:"var(--bar,#1a1a2e)",display:"flex",alignItems:"flex-end",justifyContent:"space-between",padding:"0 12px",paddingTop:"env(safe-area-inset-top, 0px)",paddingBottom:8,zIndex:200,borderBottom:"1px solid rgba(255,255,255,0.06)",flexShrink:0,boxSizing:"border-box" }}>
         <div style={{ display:"flex",alignItems:"center",gap:8 }}>
           <span style={{ fontSize:18 }}>🥐</span>
-          <button onClick={()=>setSwitching(true)} aria-label="switch person" style={{ fontSize:13,fontWeight:700,color:"#fde68a",background:"rgba(255,255,255,0.1)",border:"none",borderRadius:8,padding:"4px 10px",cursor:"pointer",fontFamily:"inherit",maxWidth:130,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>👤 {who}</button>
+          <button onClick={()=>setSwitching(true)} aria-label="switch person" style={{ fontSize:13,fontWeight:700,color:"var(--gold,#fde68a)",background:"rgba(255,255,255,0.1)",border:"none",borderRadius:"calc(8px * var(--r,1))",padding:"4px 10px",cursor:"pointer",fontFamily:"inherit",maxWidth:130,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}><Ico n="user" e="👤" s={14} /> {who}</button>
         </div>
         <div style={{ display:"flex",alignItems:"center",gap:5 }}>
           {modeBtn("phone","📱","Phone",true)}
@@ -5742,20 +5853,20 @@ export default function App() {
       {view==="accounting"&&<AccountingView sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
         {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
       </div>
-      <div style={{ position:"fixed",bottom:0,left:0,right:0,height:"calc(64px + env(safe-area-inset-bottom, 0px))",background:"#1a1a2e",display:"flex",alignItems:"flex-start",paddingBottom:"env(safe-area-inset-bottom, 0px)",zIndex:200,borderTop:"1px solid rgba(255,255,255,0.08)",boxSizing:"border-box" }}>
+      <div style={{ position:"fixed",bottom:0,left:0,right:0,height:"calc(64px + env(safe-area-inset-bottom, 0px))",background:"var(--bar,#1a1a2e)",display:"flex",alignItems:"flex-start",paddingBottom:"env(safe-area-inset-bottom, 0px)",zIndex:200,borderTop:"1px solid rgba(255,255,255,0.08)",boxSizing:"border-box" }}>
         {allowed.map(n=>(
           <button key={n.id} onClick={()=>setView(n.id)} style={{
             flex:1,height:64,border:"none",cursor:"pointer",
-            background:view===n.id?"rgba(244,208,63,0.15)":"transparent",
-            color:view===n.id?"#f4d03f":"#6b7280",
+            background:view===n.id?"var(--hi-soft,rgba(244,208,63,0.15))":"transparent",
+            color:view===n.id?"var(--gold,#f4d03f)":"var(--nav,#6b7280)",
             display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
             gap:2,position:"relative",padding:0,boxSizing:"border-box",
-            borderTop:view===n.id?"2px solid #f4d03f":"2px solid transparent"
+            borderTop:view===n.id?"2px solid var(--hi,#f4d03f)":"2px solid transparent"
           }}>
-            <span style={{ fontSize:22,lineHeight:1 }}>{n.icon}</span>
+            <span style={{ fontSize:22,lineHeight:1 }}><Ico n={n.id==="pos"?"store":n.id} e={n.icon} s={22} /></span>
             <span style={{ fontSize:9,fontWeight:600,lineHeight:1 }}>{n.label}</span>
-            {n.id==="shift"&&currentShift&&<span style={{ position:"absolute",top:6,right:"calc(50% - 14px)",width:7,height:7,borderRadius:"50%",background:"#16a34a" }} />}
-            {n.id==="pos"&&parkedOrders.length>0&&<span style={{ position:"absolute",top:6,right:"calc(50% - 18px)",minWidth:16,height:16,borderRadius:8,background:"#ea580c",color:"#fff",fontSize:9,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px" }}>{parkedOrders.length}</span>}
+            {n.id==="shift"&&currentShift&&<span style={{ position:"absolute",top:6,right:"calc(50% - 14px)",width:7,height:7,borderRadius:"50%",background:"var(--ok,#16a34a)" }} />}
+            {n.id==="pos"&&parkedOrders.length>0&&<span style={{ position:"absolute",top:6,right:"calc(50% - 18px)",minWidth:16,height:16,borderRadius:"calc(8px * var(--r,1))",background:"var(--warn,#ea580c)",color:"#fff",fontSize:9,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px" }}>{parkedOrders.length}</span>}
           </button>
         ))}
       </div>
@@ -5766,23 +5877,23 @@ export default function App() {
 
   /* ── TABLET / DESKTOP layout: left sidebar ── */
   return (
-    <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",overflow:"hidden" }}>
-      <div style={{ width:70,minWidth:70,maxWidth:70,background:"#1a1a2e",display:"flex",flexDirection:"column",alignItems:"center",padding:"14px 0",gap:3,flexShrink:0,overflow:"hidden" }}>
+    <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"var(--font,'Noto Sans Lao','Segoe UI',sans-serif)",overflow:"hidden" }}>
+      <div style={{ width:70,minWidth:70,maxWidth:70,background:"var(--bar,#1a1a2e)",display:"flex",flexDirection:"column",alignItems:"center",padding:"14px 0",gap:3,flexShrink:0,overflow:"hidden" }}>
         <div style={{ fontSize:26,marginBottom:14,lineHeight:1 }}>🥐</div>
         <div className="ppb-side" style={{ flex:"1 1 0",minHeight:0,overflowY:"auto",display:"flex",flexDirection:"column",alignItems:"center",gap:3,width:"100%",scrollbarWidth:"none" }}>
         {allowed.map(n=>(
           <button key={n.id} onClick={()=>setView(n.id)} style={{
             width:54,height:54,minWidth:54,maxWidth:54,
-            borderRadius:13,border:"none",cursor:"pointer",
-            background:view===n.id?"#f4d03f":"transparent",
-            color:view===n.id?"#1a1a2e":"#6b7280",
+            borderRadius:"calc(13px * var(--r,1))",border:"none",cursor:"pointer",
+            background:view===n.id?"var(--hi,#f4d03f)":"transparent",
+            color:view===n.id?"var(--ink,#1a1a2e)":"var(--nav,#6b7280)",
             display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
             gap:2,position:"relative",padding:0,boxSizing:"border-box",flexShrink:0,overflow:"hidden"
           }}>
-            <span style={{ fontSize:20,lineHeight:1 }}>{n.icon}</span>
+            <span style={{ fontSize:20,lineHeight:1 }}><Ico n={n.id==="pos"?"store":n.id} e={n.icon} s={22} /></span>
             <span style={{ fontSize:9,fontWeight:600,lineHeight:1 }}>{n.label}</span>
-            {n.id==="shift"&&currentShift&&<span style={{ position:"absolute",top:4,right:6,width:7,height:7,borderRadius:"50%",background:"#16a34a" }} />}
-            {n.id==="pos"&&parkedOrders.length>0&&<span style={{ position:"absolute",top:4,right:6,minWidth:16,height:16,borderRadius:8,background:"#ea580c",color:"#fff",fontSize:9,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px" }}>{parkedOrders.length}</span>}
+            {n.id==="shift"&&currentShift&&<span style={{ position:"absolute",top:4,right:6,width:7,height:7,borderRadius:"50%",background:"var(--ok,#16a34a)" }} />}
+            {n.id==="pos"&&parkedOrders.length>0&&<span style={{ position:"absolute",top:4,right:6,minWidth:16,height:16,borderRadius:"calc(8px * var(--r,1))",background:"var(--warn,#ea580c)",color:"#fff",fontSize:9,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px" }}>{parkedOrders.length}</span>}
           </button>
         ))}
         </div>
@@ -5792,7 +5903,7 @@ export default function App() {
           {modeBtn("desktop","💻","Desktop",false)}
         </div>
         <div style={{ textAlign:"center",marginBottom:6 }}>
-          <button onClick={()=>setSwitching(true)} aria-label="switch person" title="ປ່ຽນຄົນ" style={{ width:58,minHeight:52,borderRadius:10,border:"none",background:"rgba(255,255,255,0.1)",color:"#fde68a",cursor:"pointer",padding:"5px 2px",fontFamily:"inherit",overflow:"hidden" }}><div style={{ fontSize:17 }}>👤</div><div style={{ fontSize:11,fontWeight:700,lineHeight:1.25,overflowWrap:"anywhere" }}>{who}</div></button>
+          <button onClick={()=>setSwitching(true)} aria-label="switch person" title="ປ່ຽນຄົນ" style={{ width:58,minHeight:52,borderRadius:"calc(10px * var(--r,1))",border:"none",background:"rgba(255,255,255,0.1)",color:"var(--gold,#fde68a)",cursor:"pointer",padding:"5px 2px",fontFamily:"inherit",overflow:"hidden" }}><div style={{ fontSize:17 }}><Ico n="user" e="👤" /></div><div style={{ fontSize:11,fontWeight:700,lineHeight:1.25,overflowWrap:"anywhere" }}>{who}</div></button>
         </div>
       </div>
       {viewContent}
