@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-5";
+const BUILD_VERSION = "2027.01.02-6";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -98,8 +98,9 @@ const GROUP_TINT = { all:"#15202B", shio:"#2F6FB3", croissant:"#E3A008", tart:"#
 // Every other screen: the code below keeps its emojis, and drawEl() (used for all JSX in this
 // file) draws them as line icons in the two new looks. In the classic look it does nothing.
 Object.assign(ICONS, {"x-cake": "<path d='M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8'/><path d='M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1'/><path d='M2 21h20'/><path d='M7 8v3'/><path d='M12 8v3'/><path d='M17 8v3'/><path d='M7 4h.01'/><path d='M12 4h.01'/><path d='M17 4h.01'/>", "house": "<path d='M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'/><path d='M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/>", "ban": "<circle cx='12' cy='12' r='10'/><path d='m4.9 4.9 14.2 14.2'/>", "droplet": "<path d='M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z'/>", "milk": "<path d='M8 2h8'/><path d='M9 2v2.789a4 4 0 0 1-.672 2.219l-.656.984A4 4 0 0 0 7 10.212V20a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2v-9.789a4 4 0 0 0-.672-2.219l-.656-.984A4 4 0 0 1 15 4.788V2'/><path d='M7 15a6.472 6.472 0 0 1 5 0 6.47 6.47 0 0 0 5 0'/>", "pizza": "<path d='m12 14-1 1'/><path d='m13.75 18.25-1.25 1.42'/><path d='M17.775 5.654a15.68 15.68 0 0 0-12.121 12.12'/><path d='M18.8 9.3a1 1 0 0 0 2.1 7.7'/><path d='M21.964 20.732a1 1 0 0 1-1.232 1.232l-18-5a1 1 0 0 1-.695-1.232A19.68 19.68 0 0 1 15.732 2.037a1 1 0 0 1 1.232.695z'/>", "ice-cream-cone": "<path d='m7 11 4.08 10.35a1 1 0 0 0 1.84 0L17 11'/><path d='M17 7A5 5 0 0 0 7 7'/><path d='M17 7a2 2 0 0 1 0 4H7a2 2 0 0 1 0-4'/>", "snowflake": "<path d='m10 20-1.25-2.5L6 18'/><path d='M10 4 8.75 6.5 6 6'/><path d='m14 20 1.25-2.5L18 18'/><path d='m14 4 1.25 2.5L18 6'/><path d='m17 21-3-6h-4'/><path d='m17 3-3 6 1.5 3'/><path d='M2 12h6.5L10 9'/><path d='m20 10-1.5 2 1.5 2'/><path d='M22 12h-6.5L14 15'/><path d='m4 10 1.5 2L4 14'/><path d='m7 21 3-6-1.5-3'/><path d='m7 3 3 6h4'/>", "candy": "<path d='m9.5 7.5-2 2a4.95 4.95 0 1 0 7 7l2-2a4.95 4.95 0 1 0-7-7Z'/><path d='M14 6.5v10'/><path d='M10 7.5v10'/><path d='m16 7 1-5 1.37.68A3 3 0 0 0 19.7 3H21v1.3c0 .46.1.92.32 1.33L22 7l-5 1'/><path d='m8 17-1 5-1.37-.68A3 3 0 0 0 4.3 21H3v-1.3a3 3 0 0 0-.32-1.33L2 17l5-1'/>", "banana": "<path d='M4 13c3.5-2 8-2 10 2a5.5 5.5 0 0 1 8 5'/><path d='M5.15 17.89c5.52-1.52 8.65-6.89 7-12C11.55 4 11.5 2 13 2c3.22 0 5 5.5 5 8 0 6.5-4.2 12-10.49 12C5.11 22 2 22 2 20c0-1.5 1.14-1.55 3.15-2.11Z'/>", "citrus": "<path d='M21.66 17.67a1.08 1.08 0 0 1-.04 1.6A12 12 0 0 1 4.73 2.38a1.1 1.1 0 0 1 1.61-.04z'/><path d='M19.65 15.66A8 8 0 0 1 8.35 4.34'/><path d='m14 10-5.5 5.5'/><path d='M14 17.85V10H6.15'/>", "apple": "<path d='M12 20.94c1.5 0 2.75 1.06 4 1.06 3 0 6-8 6-12.22A4.91 4.91 0 0 0 17 5c-2.22 0-4 1.44-5 2-1-.56-2.78-2-5-2a4.9 4.9 0 0 0-5 4.78C2 14 5 22 8 22c1.25 0 2.5-1.06 4-1.06Z'/><path d='M10 2c1 .5 2 2 2 5'/>", "grape": "<path d='M22 5V2l-5.89 5.89'/><circle cx='16.6' cy='15.89' r='3'/><circle cx='8.11' cy='7.4' r='3'/><circle cx='12.35' cy='11.65' r='3'/><circle cx='13.91' cy='5.85' r='3'/><circle cx='18.15' cy='10.09' r='3'/><circle cx='6.56' cy='13.2' r='3'/><circle cx='10.8' cy='17.44' r='3'/><circle cx='5' cy='19' r='3'/>", "nut": "<path d='M12 4V2'/><path d='M5 10v4a7.004 7.004 0 0 0 5.277 6.787c.412.104.802.292 1.102.592L12 22l.621-.621c.3-.3.69-.488 1.102-.592A7.003 7.003 0 0 0 19 14v-4'/><path d='M12 4C8 4 4.5 6 4 8c-.243.97-.919 1.952-2 3 1.31-.082 1.972-.29 3-1 .54.92.982 1.356 2 2 1.452-.647 1.954-1.098 2.5-2 .595.995 1.151 1.427 2.5 2 1.31-.621 1.862-1.058 2.5-2 .629.977 1.162 1.423 2.5 2 1.209-.548 1.68-.967 2-2 1.032.916 1.683 1.157 3 1-1.297-1.036-1.758-2.03-2-3-.5-2-4-4-8-4Z'/>", "carrot": "<path d='M2.27 21.7s9.87-3.5 12.73-6.36a4.5 4.5 0 0 0-6.36-6.37C5.77 11.84 2.27 21.7 2.27 21.7zM8.64 14l-2.05-2.04M15.34 15l-2.46-2.46'/><path d='M22 9s-1.33-2-3.5-2C16.86 7 15 9 15 9s1.33 2 3.5 2S22 9 22 9z'/><path d='M15 2s-2 1.33-2 3.5S15 9 15 9s2-1.84 2-3.5C17 3.33 15 2 15 2z'/>", "square": "<rect width='18' height='18' x='3' y='3' rx='2'/>", "soup": "<path d='M12 21a9 9 0 0 0 9-9H3a9 9 0 0 0 9 9Z'/><path d='M7 21h10'/><path d='M19.5 12 22 6'/><path d='M16.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.73 1.62'/><path d='M11.25 3c.27.1.8.53.74 1.36-.05.83-.93 1.2-.98 2.02-.06.78.33 1.24.72 1.62'/><path d='M6.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.74 1.62'/>", "utensils": "<path d='M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2'/><path d='M7 2v20'/><path d='M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7'/>", "satellite-dish": "<path d='M4 10a7.31 7.31 0 0 0 10 10Z'/><path d='m9 15 3-3'/><path d='M17 13a6 6 0 0 0-6-6'/><path d='M21 13A10 10 0 0 0 11 3'/>", "shield": "<path d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/>", "megaphone": "<path d='m3 11 18-5v12L3 14v-3z'/><path d='M11.6 16.8a3 3 0 1 1-5.8-1.6'/>", "spray-can": "<path d='M3 3h.01'/><path d='M7 5h.01'/><path d='M11 7h.01'/><path d='M3 7h.01'/><path d='M7 9h.01'/><path d='M3 11h.01'/><rect width='4' height='4' x='15' y='5'/><path d='m19 9 2 2v10c0 .6-.4 1-1 1h-6c-.6 0-1-.4-1-1V11l2-2'/><path d='m13 14 8-2'/><path d='m13 19 8-2'/>", "wrench": "<path d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'/>", "triangle-alert": "<path d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/><path d='M12 9v4'/><path d='M12 17h.01'/>", "printer": "<path d='M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2'/><path d='M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6'/><rect x='6' y='14' width='12' height='8' rx='1'/>", "circle-check": "<circle cx='12' cy='12' r='10'/><path d='m9 12 2 2 4-4'/>", "bell": "<path d='M10.268 21a2 2 0 0 0 3.464 0'/><path d='M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326'/>", "bell-off": "<path d='M10.268 21a2 2 0 0 0 3.464 0'/><path d='M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742'/><path d='m2 2 20 20'/><path d='M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05'/>", "refresh-cw": "<path d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/><path d='M21 3v5h-5'/><path d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/><path d='M8 16H3v5'/>", "pencil": "<path d='M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z'/><path d='m15 5 4 4'/>", "circle-x": "<circle cx='12' cy='12' r='10'/><path d='m15 9-6 6'/><path d='m9 9 6 6'/>", "sparkles": "<path d='M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z'/><path d='M20 3v4'/><path d='M22 5h-4'/><path d='M4 17v2'/><path d='M5 18H3'/>", "lock": "<rect width='18' height='11' x='3' y='11' rx='2' ry='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/>", "lock-open": "<rect width='18' height='11' x='3' y='11' rx='2' ry='2'/><path d='M7 11V7a5 5 0 0 1 9.9-1'/>", "square-pen": "<path d='M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7'/><path d='M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z'/>", "sunrise": "<path d='M12 2v8'/><path d='m4.93 10.93 1.41 1.41'/><path d='M2 18h2'/><path d='M20 18h2'/><path d='m19.07 10.93-1.41 1.41'/><path d='M22 22H2'/><path d='m8 6 4-4 4 4'/><path d='M16 18a4 4 0 0 0-8 0'/>", "chart-column": "<path d='M3 3v16a2 2 0 0 0 2 2h16'/><path d='M18 17V9'/><path d='M13 17V5'/><path d='M8 17v-3'/>", "trending-up": "<polyline points='22 7 13.5 15.5 8.5 10.5 2 17'/><polyline points='16 7 22 7 22 13'/>", "coins": "<circle cx='8' cy='8' r='6'/><path d='M18.09 10.37A6 6 0 1 1 10.34 18'/><path d='M7 6h1v4'/><path d='m16.71 13.88.7.71-2.82 2.82'/>", "hand-coins": "<path d='M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17'/><path d='m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9'/><path d='m2 16 6 6'/><circle cx='16' cy='9' r='2.9'/><circle cx='6' cy='5' r='3'/>", "credit-card": "<rect width='20' height='14' x='2' y='5' rx='2'/><line x1='2' x2='22' y1='10' y2='10'/>", "calendar": "<path d='M8 2v4'/><path d='M16 2v4'/><rect width='18' height='18' x='3' y='4' rx='2'/><path d='M3 10h18'/>", "calendar-days": "<path d='M8 2v4'/><path d='M16 2v4'/><rect width='18' height='18' x='3' y='4' rx='2'/><path d='M3 10h18'/><path d='M8 14h.01'/><path d='M12 14h.01'/><path d='M16 14h.01'/><path d='M8 18h.01'/><path d='M12 18h.01'/><path d='M16 18h.01'/>", "save": "<path d='M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z'/><path d='M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7'/><path d='M7 3v4a1 1 0 0 0 1 1h7'/>", "building-2": "<path d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z'/><path d='M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2'/><path d='M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/><path d='M10 6h4'/><path d='M10 10h4'/><path d='M10 14h4'/><path d='M10 18h4'/>", "key-round": "<path d='M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z'/><circle cx='16.5' cy='7.5' r='.5' fill='currentColor'/>", "search": "<circle cx='11' cy='11' r='8'/><path d='m21 21-4.3-4.3'/>", "pin": "<path d='M12 17v5'/><path d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/>", "zap": "<path d='M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z'/>", "alarm-clock": "<circle cx='12' cy='13' r='8'/><path d='M12 9v4l2 2'/><path d='M5 3 2 6'/><path d='m22 6-3-3'/><path d='M6.38 18.7 4 21'/><path d='M17.64 18.67 20 21'/>", "timer": "<line x1='10' x2='14' y1='2' y2='2'/><line x1='12' x2='15' y1='14' y2='11'/><circle cx='12' cy='14' r='8'/>", "hourglass": "<path d='M5 22h14'/><path d='M5 2h14'/><path d='M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22'/><path d='M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2'/>", "arrow-down": "<path d='M12 5v14'/><path d='m19 12-7 7-7-7'/>", "arrow-up": "<path d='m5 12 7-7 7 7'/><path d='M12 19V5'/>", "camera": "<path d='M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z'/><circle cx='12' cy='13' r='3'/>", "image": "<rect width='18' height='18' x='3' y='3' rx='2' ry='2'/><circle cx='9' cy='9' r='2'/><path d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/>", "pause": "<rect x='14' y='4' width='4' height='16' rx='1'/><rect x='6' y='4' width='4' height='16' rx='1'/>", "eye-off": "<path d='M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49'/><path d='M14.084 14.158a3 3 0 0 1-4.242-4.242'/><path d='M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143'/><path d='m2 2 20 20'/>", "eye": "<path d='M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0'/><circle cx='12' cy='12' r='3'/>", "tree-palm": "<path d='M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4'/><path d='M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3'/><path d='M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35'/><path d='M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14'/>", "thermometer": "<path d='M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z'/>", "rotate-cw": "<path d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/><path d='M21 3v5h-5'/>", "palette": "<circle cx='13.5' cy='6.5' r='.5' fill='currentColor'/><circle cx='17.5' cy='10.5' r='.5' fill='currentColor'/><circle cx='8.5' cy='7.5' r='.5' fill='currentColor'/><circle cx='6.5' cy='12.5' r='.5' fill='currentColor'/><path d='M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z'/>", "heart": "<path d='M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z'/>", "sun": "<circle cx='12' cy='12' r='4'/><path d='M12 2v2'/><path d='M12 20v2'/><path d='m4.93 4.93 1.41 1.41'/><path d='m17.66 17.66 1.41 1.41'/><path d='M2 12h2'/><path d='M20 12h2'/><path d='m6.34 17.66-1.41 1.41'/><path d='m19.07 4.93-1.41 1.41'/>", "moon": "<path d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/>", "shopping-basket": "<path d='m15 11-1 9'/><path d='m19 11-4-7'/><path d='M2 11h20'/><path d='m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4'/><path d='M4.5 15.5h15'/><path d='m5 11 4-7'/><path d='m9 11 1 9'/>", "trophy": "<path d='M6 9H4.5a2.5 2.5 0 0 1 0-5H6'/><path d='M18 9h1.5a2.5 2.5 0 0 0 0-5H18'/><path d='M4 22h16'/><path d='M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22'/><path d='M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22'/><path d='M18 2H6v7a6 6 0 0 0 12 0V2Z'/>", "bot": "<path d='M12 8V4H8'/><rect width='16' height='12' x='4' y='8' rx='2'/><path d='M2 14h2'/><path d='M20 14h2'/><path d='M15 13v2'/><path d='M9 13v2'/>", "cloud": "<path d='M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z'/>", "folder-open": "<path d='m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2'/>", "upload": "<path d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/><polyline points='17 8 12 3 7 8'/><line x1='12' x2='12' y1='3' y2='15'/>", "tag": "<path d='M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z'/><circle cx='7.5' cy='7.5' r='.5' fill='currentColor'/>", "lightbulb": "<path d='M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5'/><path d='M9 18h6'/><path d='M10 22h4'/>", "ruler": "<path d='M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z'/><path d='m14.5 12.5 2-2'/><path d='m11.5 9.5 2-2'/><path d='m8.5 6.5 2-2'/><path d='m17.5 15.5 2-2'/>", "file-text": "<path d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/><path d='M14 2v4a2 2 0 0 0 2 2h4'/><path d='M10 9H8'/><path d='M16 13H8'/><path d='M16 17H8'/>", "a-large-small": "<path d='M21 14h-5'/><path d='M16 16v-3.5a2.5 2.5 0 0 1 5 0V16'/><path d='M4.5 13h6'/><path d='m3 16 4.5-9 4.5 9'/>", "delete": "<path d='M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z'/><path d='m12 9 6 6'/><path d='m18 9-6 6'/>", "badge-percent": "<path d='M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z'/><path d='m15 9-6 6'/><path d='M9 9h.01'/><path d='M15 15h.01'/>", "info": "<circle cx='12' cy='12' r='10'/><path d='M12 16v-4'/><path d='M12 8h.01'/>", "play": "<polygon points='6 3 20 12 6 21 6 3'/>", "dot": "<circle cx='12' cy='12' r='7' fill='currentColor' stroke='none'/>"});
-const EMOJI = {"🥐": "croissant", "☕": "coffee", "🍵": "matcha", "🍃": "matcha", "🥤": "drinks", "🧃": "drinks", "🧂": "shio", "🥧": "tart", "🍩": "choux", "🍪": "cookie", "🍞": "bread", "🥖": "croissant", "🫓": "sourdough", "🌾": "sourdough", "🍰": "cake", "🎂": "cake", "🥮": "cookie", "🍮": "cake", "🍡": "other", "🎁": "special", "🏠": "house", "🐼": "foodpanda", "📦": "foodpanda", "🛵": "eget", "🚫": "ban", "🍯": "droplet", "💧": "droplet", "🥛": "milk", "🧀": "pizza", "🍦": "ice-cream-cone", "🧊": "snowflake", "🍫": "candy", "🍬": "candy", "🍓": "smoothie", "🫐": "smoothie", "🍌": "banana", "🍍": "citrus", "🍋": "citrus", "🍊": "citrus", "🍎": "apple", "🥭": "apple", "🍇": "grape", "🍉": "citrus", "🥥": "nut", "🥕": "carrot", "🟫": "square", "🥣": "soup", "🍱": "utensils", "👥": "staff", "👤": "user", "📡": "satellite-dish", "🛡": "shield", "📢": "megaphone", "📣": "megaphone", "🧽": "spray-can", "🔧": "wrench", "⚠": "triangle-alert", "📲": "phone", "📱": "phone", "💻": "desktop", "🖨": "printer", "✅": "circle-check", "📋": "park", "🗑": "trash", "🔔": "bell", "🔕": "bell-off", "🔄": "refresh-cw", "🏦": "transfer", "🔥": "flame", "✏": "pencil", "📒": "accounting", "❌": "circle-x", "✨": "sparkles", "🔒": "lock", "🔓": "lock-open", "🧾": "history", "⚙": "admin", "📝": "square-pen", "🌅": "sunrise", "📊": "chart-column", "📈": "trending-up", "💰": "coins", "💸": "hand-coins", "💵": "cash", "💳": "credit-card", "📅": "calendar", "🗓": "calendar-days", "💾": "save", "🏪": "store", "🏢": "building-2", "🔑": "key-round", "🌗": "shift", "🔍": "search", "🛒": "cart", "📌": "pin", "⚡": "zap", "⏰": "alarm-clock", "⏱": "timer", "⏳": "hourglass", "🧮": "recipe", "🔽": "arrow-down", "🔼": "arrow-up", "⬇": "arrow-down", "📷": "camera", "🖼": "image", "⏸": "pause", "🙈": "eye-off", "👁": "eye", "🏖": "tree-palm", "🌴": "tree-palm", "🤒": "thermometer", "🌀": "rotate-cw", "🎨": "palette", "❤": "heart", "☀": "sun", "🌙": "moon", "🧺": "shopping-basket", "🏆": "trophy", "🤖": "bot", "➕": "plus", "☁": "cloud", "📂": "folder-open", "📤": "upload", "🏷": "tag", "💡": "lightbulb", "📏": "ruler", "📄": "file-text", "🔠": "a-large-small", "⌫": "delete", "‼": "badge-percent", "ℹ": "info", "▶": "play", "🟢": "dot", "🟡": "dot", "🔴": "dot", "⚪": "dot"};
+const EMOJI = {"🥐": "croissant", "☕": "coffee", "🍵": "matcha", "🍃": "matcha", "🥤": "drinks", "🧃": "drinks", "🧂": "shio", "🥧": "tart", "🍩": "choux", "🍪": "cookie", "🍞": "bread", "🥖": "croissant", "🫓": "sourdough", "🌾": "sourdough", "🍰": "cake", "🎂": "cake", "🥮": "cookie", "🍮": "cake", "🍡": "other", "🎁": "special", "🏠": "house", "🐼": "foodpanda", "📦": "foodpanda", "🛵": "eget", "🚫": "ban", "🍯": "droplet", "💧": "droplet", "🥛": "milk", "🧀": "pizza", "🍦": "ice-cream-cone", "🧊": "snowflake", "🍫": "candy", "🍬": "candy", "🍓": "smoothie", "🫐": "smoothie", "🍌": "banana", "🍍": "citrus", "🍋": "citrus", "🍊": "citrus", "🍎": "apple", "🥭": "apple", "🍇": "grape", "🍉": "citrus", "🥥": "nut", "🥕": "carrot", "🟫": "square", "🥣": "soup", "🍱": "utensils", "👥": "staff", "👤": "user", "📡": "satellite-dish", "🛡": "shield", "📢": "megaphone", "📣": "megaphone", "🧽": "spray-can", "🔧": "wrench", "⚠": "triangle-alert", "📲": "phone", "📱": "phone", "💻": "desktop", "🖨": "printer", "✅": "circle-check", "📋": "park", "🗑": "trash", "🔔": "bell", "🔕": "bell-off", "🔄": "refresh-cw", "🏦": "transfer", "🔥": "flame", "✏": "pencil", "📒": "accounting", "❌": "circle-x", "✨": "sparkles", "🔒": "lock", "🔓": "lock-open", "🧾": "history", "⚙": "admin", "📝": "square-pen", "🌅": "sunrise", "📊": "chart-column", "📈": "trending-up", "💰": "coins", "💸": "hand-coins", "💵": "cash", "💳": "credit-card", "📅": "calendar", "🗓": "calendar-days", "💾": "save", "🏪": "store", "🏢": "building-2", "🔑": "key-round", "🌗": "shift", "🔍": "search", "🛒": "cart", "📌": "pin", "⚡": "zap", "⏰": "alarm-clock", "⏱": "timer", "⏳": "hourglass", "🧮": "recipe", "🔽": "arrow-down", "🔼": "arrow-up", "⬇": "arrow-down", "📷": "camera", "🖼": "image", "⏸": "pause", "🙈": "eye-off", "👁": "eye", "🏖": "sofa", "🌴": "tree-palm", "🤒": "thermometer", "🌀": "rotate-cw", "🎨": "palette", "❤": "heart", "☀": "sun", "🌙": "moon", "🧺": "shopping-basket", "🏆": "trophy", "🤖": "bot", "➕": "plus", "☁": "cloud", "📂": "folder-open", "📤": "upload", "🏷": "tag", "💡": "lightbulb", "📏": "ruler", "📄": "file-text", "🔠": "a-large-small", "⌫": "delete", "‼": "badge-percent", "ℹ": "info", "▶": "play", "🟢": "dot", "🟡": "dot", "🔴": "dot", "⚪": "dot"};
 const DOT = { "🟢":"#16a34a", "🟡":"#d9a406", "🔴":"#dc2626", "⚪":"#9ca3af" };
+ICONS.sofa = "<path d='M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3'/><path d='M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z'/><path d='M4 18v2'/><path d='M20 18v2'/><path d='M12 4v9'/>";
 const EMOJI_RX = new RegExp(`(${Object.keys(EMOJI).join("|")})\\uFE0F?`, "u");
 const NO_ICON = new Set(["option","title","textarea","text","tspan","style"]);
 let lookNow = "classic";
@@ -290,7 +291,7 @@ function exportBackup() {
   const counts = {};
   BACKUP_KEYS.forEach(k => { const v = stor.get(k, null); out[k] = v; if (Array.isArray(v)) counts[k] = v.length; });
   out._counts = counts;
-  const name = `panpan-backup-${new Date().toISOString().slice(0,10)}.json`;
+  const name = `panpan-backup-${localDay(new Date())}.json`;
   const ok = saveFile(name, JSON.stringify(out, null, 2), "application/json");
   return { ok, name, counts };
 }
@@ -324,7 +325,7 @@ function exportMenuCsv(menu, categories) {
     return [i + 1, label[it.cat] || it.cat, en, lo, it.price ?? "", ""].map(csvCell).join(",");
   });
   const head = ["#","ໝວດ / Category","ຊື່ອັງກິດ / English","ຊື່ລາວ / Lao","ລາຄາ / Price (₭)","ປ່ຽນປ້າຍແລ້ວ / Tag done"];
-  const name = `panpan-menu-prices-${new Date().toISOString().slice(0,10)}.csv`;
+  const name = `panpan-menu-prices-${localDay(new Date())}.csv`;
   // BOM so Excel and Numbers both read the Lao text rather than mojibake
   const ok = saveFile(name, "\uFEFF" + [head.join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
   return { ok, name, rows: rows.length };
@@ -343,7 +344,7 @@ function exportSalesCsv() {
              (s.items||[]).map(i=>`${i.name} x${i.qty}`).join("; "),
              qty, s.discount||0, gross, gross-(s.discount||0) ].map(csvCell).join(",");
   });
-  const name = `panpan-sales-${new Date().toISOString().slice(0,10)}.csv`;
+  const name = `panpan-sales-${localDay(new Date())}.csv`;
   // BOM so Excel opens Lao text correctly
   const ok = saveFile(name, "\uFEFF" + [head.join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
   return { ok, name, rows: rows.length };
@@ -2398,7 +2399,7 @@ const soldAs = (it, menuById) => {
 function DashboardView({ sales, menu, masked, onToggleNumbers }) {
   const K = (v) => maskKip(masked, v);
   const [range, setRange] = useState("today");
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState(localDay(new Date()));
   const [aiInsight, setAiInsight] = useState("");
   const [loadingAI, setLoadingAI] = useState(false);
   const now = new Date();
@@ -2540,7 +2541,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
         <input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:13 }} />
         <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()-1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12 }}>← ກ່ອນ</button>
         <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()+1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12 }}>ຕໍ່ໄປ →</button>
-        <button onClick={()=>setSelectedDate(new Date().toISOString().slice(0,10))} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"#f0f9ff", color:"var(--sky,#0284c7)", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວັນນີ້</button>
+        <button onClick={()=>setSelectedDate(localDay(new Date()))} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"#f0f9ff", color:"var(--sky,#0284c7)", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວັນນີ້</button>
       </div>
 
       {/* KPI Cards: totals, then the same revenue split by payment method */}
@@ -3142,7 +3143,7 @@ function OTFields({ e, onChange, inp }) {
 }
 
 function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, onDeleteStaff, onSetAttendance, onSaveCfg, onPostWages }) {
-  const today = new Date().toISOString().slice(0,10);
+  const today = localDay(new Date());
   const isOwner = role==="owner";   // managers record attendance; pay data is owner-only
   const [tab,setTab]=useState("attend");
   const [day,setDay]=useState(today);
@@ -3262,9 +3263,9 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                   <div style={{ fontSize:12,fontWeight:700,color:st?st.color:"var(--ok,#16a34a)" }}>{st?`${st.label} / ${st.en}`:"✅ ມາເຮັດວຽກ / Present"}</div>
                 </div>
                 <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
-                  <button onClick={()=>onSetAttendance(p.id,day,null,"")} title="Present" style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅</button>
+                  <button onClick={()=>onSetAttendance(p.id,day,null,"")} title="Present" style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅ ມາເຮັດວຽກ</button>
                   {ATT_STATUS.map(s=>(
-                    <button key={s.id} onClick={()=>onSetAttendance(p.id,day,s.id,e&&e.status===s.id?(e.reason||""):"")} title={s.en} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"var(--soft,#f3f4f6)",color:st&&st.id===s.id?"#fff":"var(--ink2,#374151)" }}>{s.label.split(" ")[0]}</button>
+                    <button key={s.id} onClick={()=>onSetAttendance(p.id,day,s.id,e&&e.status===s.id?(e.reason||""):"")} title={s.en} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:st&&st.id===s.id?s.color:"var(--soft,#f3f4f6)",color:st&&st.id===s.id?"#fff":"var(--ink2,#374151)" }}>{s.label}</button>
                   ))}
                 </div>
                 {st && (
@@ -3484,25 +3485,147 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
 }
 
 // ============================================================
+// EXPENSES: helpers
+// ------------------------------------------------------------
+// Staff type the shop under one name and the goods under the other, and the same
+// shop with and without "ຮ້ານ". Nothing already saved is rewritten: these only
+// decide what is shown, searched, grouped and suggested.
+// ============================================================
+const EXP_LABELS = new Set([...EXPENSE_CATS.fixed,...EXPENSE_CATS.variable].map(c=>c.label));
+const catType = (id) => EXPENSE_CATS.fixed.some(c=>c.id===id) ? "fixed" : "variable";
+/** What was bought. Cash taken from the till carries its category in the Lao field, so that one is skipped. */
+const expTitle = (e) => { const lo=String(e.nameLao||"").trim(), en=String(e.name||"").trim(); return lo&&!EXP_LABELS.has(lo) ? lo : en||lo||"—"; };
+/** One spelling for comparing Lao text: ຳ can be typed as one letter or as two. */
+const plainText = (s) => String(s||"").normalize("NFKC").toLowerCase().replace(/\s+/g," ").trim();
+const shopKey = (s) => { const k=plainText(s).replace(/\s/g,""), r=k.replace(/^ຮ້ານ/,""); return !r||r==="ຄ້າ" ? k : r; };
+const expItems = (e) => expTitle(e).split(/[,，]/).map(x=>x.trim()).filter(x=>x.length>1&&x.length<=28&&!x.startsWith("🧾"));
+const WEEKDAYS = ["ວັນອາທິດ","ວັນຈັນ","ວັນອັງຄານ","ວັນພຸດ","ວັນພະຫັດ","ວັນສຸກ","ວັນເສົາ"];
+const dayLabel = (d) => `${WEEKDAYS[new Date(d+"T00:00").getDay()]} ${d.split("-").reverse().join("/")}`;
+
+/** Shops and goods used before, most used first. */
+function expenseHistory(expenses) {
+  const shops=new Map(), items=new Map();
+  const add=(map,key,label,shop)=>{ let x=map.get(key); if(!x) map.set(key,x={ key,n:0,labels:{},shops:new Set() }); x.n++; x.labels[label]=(x.labels[label]||0)+1; if(shop) x.shops.add(shop); };
+  expenses.forEach(e=>{
+    if(e.deleted||e.type==="transfer") return;
+    const shop=e.supplier&&e.paidFrom!=="till" ? shopKey(e.supplier) : "";   // a till row holds the cashier's name there
+    if(shop) add(shops,shop,String(e.supplier).trim());
+    expItems(e).forEach(i=>{ if(shopKey(i)!==shop) add(items,plainText(i),i,shop); });
+  });
+  const list=(m)=>[...m.values()].map(x=>({ ...x,label:Object.entries(x.labels).sort((a,b)=>b[1]-a[1]||b[0].length-a[0].length)[0][0] })).sort((a,b)=>b.n-a.n);
+  return { shops:list(shops), items:list(items) };
+}
+
+/** Add a new expense, or change one (`edit`). `hidden`: amounts are locked, so the old one is not shown. */
+function ExpenseForm({ edit, hidden, expenses, onSave, onCancel, onDelete, saved, onTyping }) {
+  const today=localDay(new Date());
+  const empty=()=>({ what:"",shop:"",category:"ingredients",amount:"",date:today,month:today.slice(0,7) });
+  const [f,setF]=useState(()=>edit ? { what:expTitle(edit),shop:edit.supplier||"",category:edit.category||"other_var",amount:hidden?"":String(Math.round(edit.amount)||""),date:edit.date||"",month:edit.month||"" } : empty());
+  const [bad,setBad]=useState({});
+  const [twin,setTwin]=useState(null);       // same day and amount already recorded
+  const up=(p)=>{ setF(x=>({ ...x,...p })); setBad({}); setTwin(null); onTyping&&onTyping(); };
+  const hist=expenseHistory(expenses);
+  const till=!!edit&&edit.paidFrom==="till"; // part of a shift's cash count: its amount and day stay
+  const amt=Number(f.amount)||0;
+
+  const typedShop=shopKey(f.shop), knownShop=hist.shops.find(s=>s.key===typedShop);
+  const shopHints=till||knownShop ? [] : hist.shops.filter(s=>!typedShop||s.key.includes(typedShop)||plainText(s.label).includes(plainText(f.shop))).slice(0,5);
+  const parts=f.what.split(/[,，]/), piece=plainText(parts[parts.length-1]), had=parts.slice(0,-1).map(plainText);
+  const itemHints=hist.items.some(i=>i.key===piece)||(!piece&&!typedShop) ? [] : hist.items.filter(i=>!had.includes(i.key)&&(!piece||i.key.includes(piece))&&(piece||i.shops.has(typedShop)))
+    .sort((a,b)=>(b.shops.has(typedShop)?1:0)-(a.shops.has(typedShop)?1:0)||b.n-a.n).slice(0,6);
+
+  const save=()=>{
+    const b={}; if(!f.what.trim()) b.what=1; if(!amt&&!(edit&&hidden)) b.amount=1; if(!f.date&&!f.month) b.date=1;
+    setBad(b); if(Object.keys(b).length) return;
+    const amount=till||(edit&&hidden&&!amt) ? edit.amount : amt, date=f.date||null, moved=!edit||edit.amount!==amount||edit.date!==date;
+    const same=moved&&date&&expenses.find(x=>!x.deleted&&x.type!=="transfer"&&x.id!==edit?.id&&x.date===date&&x.amount===amount);
+    if(same&&!twin){ setTwin(same); return; }
+    const what=f.what.trim(), base={ type:catType(f.category),category:f.category,amount,date,month:f.month||f.date.slice(0,7),supplier:(till?edit.supplier:knownShop&&(!edit||shopKey(edit.supplier)!==typedShop)?knownShop.label:f.shop.trim())||null };
+    if(edit){
+      const row={ ...edit,...base }, lo=String(edit.nameLao||"").trim();
+      if(what!==expTitle(edit)) row[lo&&!EXP_LABELS.has(lo)?"nameLao":"name"]=what;
+      onSave(row);
+    } else {
+      onSave({ id:genId(),name:what,nameLao:what,...base,deleted:false,createdAt:new Date().toISOString() });
+      setF(x=>({ ...empty(),category:x.category,date:x.date,month:x.month }));  // the next bill is usually the same day
+    }
+    setTwin(null);
+  };
+
+  const inp=(k)=>({ width:"100%",minHeight:46,padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:bad[k]?"2px solid var(--bad,#dc2626)":"1px solid var(--line2,#d1d5db)",fontSize:16,boxSizing:"border-box",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",fontFamily:"inherit" });
+  const lab={ display:"block",fontSize:13,fontWeight:600,color:"var(--ink2,#374151)",marginBottom:4 };
+  const note=(t)=><div role="alert" style={{ fontSize:13,fontWeight:600,color:"var(--bad,#dc2626)",marginTop:4 }}>{t}</div>;
+  const warn=(t)=><div style={{ fontSize:13,color:"#92400e",background:"#fef3c7",borderRadius:"calc(8px * var(--r,1))",padding:"6px 10px",marginTop:6,lineHeight:1.5 }}>{t}</div>;
+  const hints=(list,pick)=>list.length>0&&<div style={{ display:"flex",flexWrap:"wrap",gap:6,marginTop:6 }}>{list.map(h=><button key={h.key} type="button" onClick={()=>pick(h.label)} style={{ minHeight:36,padding:"4px 12px",borderRadius:"calc(18px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",fontSize:13,cursor:"pointer",fontFamily:"inherit",maxWidth:"100%",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{h.label}</button>)}</div>;
+
+  return (
+    <form data-exp={edit?"edit":"add"} onSubmit={e=>{ e.preventDefault(); save(); }} style={{ display:"flex",flexDirection:"column",gap:12 }}>
+      {saved&&<div role="status" style={{ fontSize:14,fontWeight:600,lineHeight:1.5,color:"#166534",background:"#dcfce7",border:"1px solid #86efac",borderRadius:"calc(8px * var(--r,1))",padding:"8px 12px",overflowWrap:"anywhere" }}>✅ ບັນທຶກແລ້ວ: {saved}</div>}
+      {!till&&<div>
+        <label style={lab}>🏪 ຮ້ານ / Shop
+          <input value={f.shop} onChange={e=>up({ shop:e.target.value })} placeholder="ຊື້ຢູ່ໃສ" autoComplete="off" style={{ ...inp("shop"),marginTop:4,fontWeight:400 }} />
+        </label>
+        {hints(shopHints,(t)=>up({ shop:t }))}
+      </div>}
+      <div>
+        <label style={lab}>ຊື້ຫຍັງ / Items
+          <input value={f.what} onChange={e=>up({ what:e.target.value })} placeholder="ເຊັ່ນ ໄຂ່, ແປ້ງ, ເນີຍ" autoComplete="off" style={{ ...inp("what"),marginTop:4,fontWeight:400 }} />
+        </label>
+        {bad.what&&note("ໃສ່ຊື່ເຄື່ອງທີ່ຊື້ກ່ອນ")}
+        {hints(itemHints,(t)=>up({ what:[...parts.slice(0,-1).map(x=>x.trim()),t].join(", ") }))}
+      </div>
+      <label style={lab}>ໝວດ / Category
+        <select value={f.category} onChange={e=>up({ category:e.target.value })} style={{ ...inp("category"),marginTop:4,fontWeight:400 }}>
+          <optgroup label="ແປຜັນ / Variable">{EXPENSE_CATS.variable.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</optgroup>
+          <optgroup label="ຄົງທີ່ / Fixed">{EXPENSE_CATS.fixed.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</optgroup>
+        </select>
+      </label>
+      <div>
+        <label style={lab}>ຈຳນວນເງິນ / Amount (₭)
+          <input value={amt?amt.toLocaleString("en-US"):f.amount} onChange={e=>up({ amount:e.target.value.normalize("NFKC").replace(/\D/g,"").slice(0,11) })} disabled={till} inputMode="numeric" autoComplete="off" placeholder={edit&&hidden?"ບໍ່ປ່ຽນ / unchanged":"0"} style={{ ...inp("amount"),marginTop:4,fontSize:22,fontWeight:700,textAlign:"right",opacity:till?0.6:1 }} />
+        </label>
+        {bad.amount&&note("ໃສ່ຈຳນວນເງິນກ່ອນ")}
+        {till&&warn("ຈ່າຍຈາກເງິນສົດໃນກະ: ປ່ຽນຈຳນວນ ແລະ ວັນທີບໍ່ໄດ້ ເພາະຈະເຮັດໃຫ້ຍອດເງິນສົດຂອງກະຜິດ")}
+        {!till&&amt>0&&amt<1000&&warn("⚠️ ຕ່ຳກວ່າ 1,000 ₭ — ລືມໃສ່ສູນບໍ?")}
+      </div>
+      {!till&&<div>
+        <div style={{ display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8 }}>
+          <label style={lab}>📅 ວັນທີ / Date<input type="date" value={f.date} onChange={e=>up({ date:e.target.value,month:(e.target.value||"").slice(0,7)||f.month })} style={{ ...inp("date"),marginTop:4,fontWeight:400 }} /></label>
+          <label style={lab}>ເດືອນບັນຊີ / Month<input type="month" value={f.month} onChange={e=>up({ month:e.target.value })} style={{ ...inp("date"),marginTop:4,fontWeight:400 }} /></label>
+        </div>
+        {bad.date&&note("ເລືອກວັນທີກ່ອນ")}
+        {f.date&&<div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginTop:4 }}>{dayLabel(f.date)}{f.date===today?" (ມື້ນີ້)":""}</div>}
+        {f.date>today&&warn("⚠️ ວັນທີນີ້ຍັງບໍ່ທັນຮອດ")}
+      </div>}
+      {twin&&warn(<>⚠️ ມີແລ້ວ: <b>{expTitle(twin)}{twin.supplier?` · ${twin.supplier}`:""}</b> ມື້ດຽວກັນ ແລະ ຈຳນວນເງິນເທົ່າກັນ. ຖ້າເປັນຄົນລະບິນ ໃຫ້ກົດບັນທຶກອີກຄັ້ງ</>)}
+      <div style={{ display:"flex",gap:8 }}>
+        {edit&&<button type="button" onClick={onDelete} style={{ minHeight:48,padding:"0 16px",background:"#fee2e2",color:"#b91c1c",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>🗑️ ລຶບ</button>}
+        {edit&&<button type="button" onClick={onCancel} style={{ flex:1,minHeight:48,background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:600,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>ຍົກເລີກ</button>}
+        <button type="submit" style={{ flex:2,minHeight:48,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:16,cursor:"pointer",fontFamily:"inherit" }}>{twin?"ບັນທຶກອີກບິນ":"ບັນທຶກ"}</button>
+      </div>
+    </form>
+  );
+}
+
+// ============================================================
 // ACCOUNTING (with addons in revenue)
 // ============================================================
-function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAddExpense, onDeleteExpense }) {
+function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAddExpense, onEditExpense, onDeleteExpense }) {
   const K = (v) => maskKip(masked, v);
-  const today=new Date().toISOString().slice(0,10);
-  const [form,setForm]=useState({name:"",nameLao:"",supplier:"",type:"variable",category:"ingredients",amount:"",date:today,month:today.slice(0,7)});
-  const [sel,setSel]=useState(new Date().toISOString().slice(0,7));
+  const [sel,setSel]=useState(()=>localDay(new Date()).slice(0,7));
+  const [tab,setTab]=useState(()=>stor.get("acctTab","list"));
+  const [find,setFind]=useState(""), [fCat,setFCat]=useState(""), [fShop,setFShop]=useState(""), [bySize,setBySize]=useState(false);
+  const [adding,setAdding]=useState(false), [editing,setEditing]=useState(null), [saved,setSaved]=useState(null);
+  const side=useWindowSize().width>=1000&&!phone;   // room for the form beside the list
   const allCats=[...EXPENSE_CATS.fixed,...EXPENSE_CATS.variable];
-
-  useEffect(()=>{
-    const valid=EXPENSE_CATS[form.type].find(c=>c.id===form.category);
-    if(!valid)setForm(f=>({...f,category:EXPENSE_CATS[f.type][0].id}));
-  },[form.type]);
-
-  const saveExp=()=>{ if(!form.name||!form.amount)return; onAddExpense({id:genId(),...form,amount:Number(form.amount)}); setForm({...form,name:"",nameLao:"",supplier:"",amount:""}); };
-  const delExp=(id)=>{ if(!window.confirm("ລຶບລາຍຈ່າຍນີ້? / Delete this expense?"))return; onDeleteExpense(id); };
+  const show=(t)=>{ setTab(t); stor.set("acctTab",t); };
+  const line=(e,amount=true)=>`${expTitle(e)}${amount?` · ${formatKip(e.amount)}`:""}${e.date?` · ${fmtDate(e.date)}`:""}`;
+  const addNew=(e)=>{ onAddExpense(e); setSel(e.month); setSaved({ id:e.id,add:true,text:line(e) }); };
+  const saveEdit=(e)=>{ onEditExpense(e); setEditing(null); setSaved({ id:e.id,text:`ແກ້ແລ້ວ: ${line(e,!masked)}` }); };
+  const remove=()=>{ if(!window.confirm(`ລຶບລາຍຈ່າຍນີ້? / Delete this expense?\n\n${line(editing,!masked)}`))return; onDeleteExpense(editing.id); setSaved({ text:`ລຶບແລ້ວ: ${line(editing,!masked)}` }); setEditing(null); };
 
   const orderNet = (o) => o.items.reduce((s,i)=>s+itemPrice(i)*i.qty,0) - (o.discount||0);
-  const monthSales=sales.filter(s=>!s.voided&&s.payment!=="foc"&&s.date.startsWith(sel));
+  const monthSales=sales.filter(s=>!s.voided&&s.payment!=="foc"&&localDay(s.date).startsWith(sel));
   const revenue=monthSales.reduce((s,o)=>s+orderNet(o),0);
   // Deleted expenses are kept as hidden tombstones so the delete propagates to
   // other devices instead of the row reappearing on the next sync.
@@ -3526,17 +3649,90 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
   monthExp.forEach(e=>{const c=allCats.find(x=>x.id===e.category);const key=c?.id||"other";if(!byCat[key])byCat[key]={...c,items:[],total:0,type:e.type};byCat[key].items.push(e);byCat[key].total+=e.amount;});
   const sortedCats=Object.values(byCat).sort((a,b)=>b.total-a.total);
   const totalExpAll=sortedCats.reduce((s,c)=>s+c.total,0);
-  const inpStyle={width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box"};
+  // ── Expense list: one day after another, with what was spent that day ──
+  const shopsHere=expenseHistory(monthExp).shops;
+  const q=plainText(find), digits=find.replace(/[,.\s₭]/g,""), byNumber=/^\d{3,}$/.test(digits);
+  const shown=monthExp.filter(e=>{
+    if(fCat&&e.category!==fCat) return false;
+    if(fShop&&(e.paidFrom==="till"||shopKey(e.supplier)!==fShop)) return false;
+    if(!q) return true;
+    return plainText([e.name,e.nameLao,e.supplier,allCats.find(c=>c.id===e.category)?.label,e.date&&fmtDate(e.date)].filter(Boolean).join(" ")).includes(q)||(byNumber&&!masked&&String(Math.round(e.amount)).includes(digits));
+  });
+  const shownTotal=shown.reduce((s,e)=>s+e.amount,0), filtering=!!(q||fCat||fShop), big=bySize&&!masked;
+  const groups=[]; (big?[...shown].sort((a,b)=>b.amount-a.amount):shown).forEach(e=>{ const k=big?"size":e.date||""; let g=groups.find(x=>x.k===k); if(!g) groups.push(g={ k,rows:[],sum:0 }); g.rows.push(e); g.sum+=e.amount; });
+  const clearFind=()=>{ setFind(""); setFCat(""); setFShop(""); };
+  const cardBox={ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)",boxSizing:"border-box",minWidth:0 };
+  const pickBox=(on)=>({ flex:"1 1 130px",minWidth:0,minHeight:44,padding:"6px 10px",borderRadius:"calc(8px * var(--r,1))",border:on?"2px solid var(--bar,#1a1a2e)":"1px solid var(--line2,#d1d5db)",background:"var(--card,#fff)",color:"var(--ink2,#374151)",fontSize:14,fontWeight:on?700:500,fontFamily:"inherit" });
+  const addBox=(
+    <div style={{ ...cardBox,...(side?{ position:"sticky",top:16 }:{ marginBottom:14 }) }}>
+      {side ? <div style={{ fontSize:16,fontWeight:700,marginBottom:12 }}>➕ ເພີ່ມລາຍຈ່າຍ</div>
+        : <button onClick={()=>setAdding(a=>!a)} aria-expanded={adding} style={{ width:"100%",minHeight:48,border:"none",borderRadius:"calc(10px * var(--r,1))",background:adding?"var(--soft,#f3f4f6)":"var(--bar,#1a1a2e)",color:adding?"var(--ink2,#374151)":"var(--gold,#f4d03f)",fontWeight:700,fontSize:16,cursor:"pointer",fontFamily:"inherit",marginBottom:adding?14:0 }}>{adding?"✕ ປິດ":"➕ ເພີ່ມລາຍຈ່າຍ"}</button>}
+      {(side||adding)&&<ExpenseForm expenses={expenses} saved={saved?.add?saved.text:null} onTyping={()=>setSaved(null)} onSave={addNew} />}
+    </div>
+  );
+  const listBox=(
+    <div data-exp="list" style={cardBox}>
+      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,flexWrap:"wrap",marginBottom:10 }}>
+        <div style={{ fontSize:16,fontWeight:700 }}>📋 ລາຍຈ່າຍທັງໝົດ</div>
+        <div data-exp="total" style={{ fontSize:15,color:"var(--ink2,#374151)" }}>{shown.length}{filtering?` / ${monthExp.length}`:""} ລາຍການ · <b style={{ fontSize:18,color:"var(--bad,#dc2626)" }}>{K(shownTotal)}</b></div>
+      </div>
+      <input type="search" aria-label="search" value={find} onChange={e=>setFind(e.target.value)} placeholder="🔍 ຄົ້ນຫາ ເຄື່ອງ, ຮ້ານ ຫຼື ຈຳນວນເງິນ" style={{ width:"100%",minHeight:46,padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",fontSize:16,boxSizing:"border-box",fontFamily:"inherit",marginBottom:8 }} />
+      <div style={{ display:"flex",gap:8,flexWrap:"wrap",marginBottom:6 }}>
+        <select aria-label="category" value={fCat} onChange={e=>setFCat(e.target.value)} style={pickBox(fCat)}><option value="">ທຸກໝວດ</option>{sortedCats.map(c=><option key={c.id} value={c.id}>{c.label} ({c.items.length})</option>)}</select>
+        <select aria-label="shop" value={fShop} onChange={e=>setFShop(e.target.value)} style={pickBox(fShop)}><option value="">ທຸກຮ້ານ</option>{shopsHere.map(s=><option key={s.key} value={s.key}>{s.label} ({s.n})</option>)}</select>
+        {!masked&&<select aria-label="order" value={bySize?"size":"day"} onChange={e=>setBySize(e.target.value==="size")} style={pickBox(bySize)}><option value="day">ລຽງຕາມວັນ</option><option value="size">ຈ່າຍຫຼາຍກ່ອນ</option></select>}
+        {filtering&&<button onClick={clearFind} style={{ minHeight:44,padding:"0 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",fontWeight:600,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>✕ ເບິ່ງທັງໝົດ</button>}
+      </div>
+      {saved&&!saved.add&&<div role="status" style={{ fontSize:14,fontWeight:600,color:"#166534",background:"#dcfce7",border:"1px solid #86efac",borderRadius:"calc(8px * var(--r,1))",padding:"8px 12px",margin:"6px 0",overflowWrap:"anywhere" }}>{`✅ ${saved.text}`}</div>}
+      {shown.length===0&&<div style={{ color:"var(--mute,#6b7280)",textAlign:"center",padding:"28px 12px",fontSize:14 }}>{filtering?"ບໍ່ພົບລາຍຈ່າຍທີ່ຄົ້ນຫາ":"ເດືອນນີ້ຍັງບໍ່ມີລາຍຈ່າຍ"}</div>}
+      {groups.map(g=>(
+        <div key={g.k||"none"} data-day={g.k}>
+          {!big&&<div style={{ display:"flex",justifyContent:"space-between",gap:10,background:"var(--soft,#f3f4f6)",borderRadius:"calc(6px * var(--r,1))",padding:"7px 10px",marginTop:12,fontSize:14,fontWeight:700,color:"var(--ink2,#374151)" }}>
+            <span>{g.k?dayLabel(g.k):"ລາຍເດືອນ (ບໍ່ມີວັນທີ)"} <span style={{ fontWeight:500,color:"var(--mute,#6b7280)" }}>· {g.rows.length} ລາຍການ</span></span><span style={{ whiteSpace:"nowrap" }}>{K(g.sum)}</span>
+          </div>}
+          {g.rows.map(e=>{
+            const title=expTitle(e), en=String(e.name||"").trim(), shop=String(e.supplier||"").trim(), sub=[en!==title&&!EXP_LABELS.has(en)&&plainText(en)!==plainText(shop)?en:"",shop&&plainText(shop)!==plainText(title)?shop:""].filter(Boolean);
+            return (
+              <div key={e.id} data-row={e.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"8px 4px 8px 10px",borderBottom:"1px solid var(--soft,#f3f4f6)",background:saved?.id===e.id?"#f0fdf4":"transparent" }}>
+                <div style={{ flex:1,minWidth:0,overflowWrap:"anywhere" }}>
+                  <div style={{ fontSize:15,fontWeight:600,lineHeight:1.45 }}>{title}</div>
+                  <div style={{ fontSize:13,color:"var(--mute,#6b7280)",lineHeight:1.5 }}>{big&&e.date?`${fmtDate(e.date)} · `:""}{allCats.find(c=>c.id===e.category)?.label||"—"}{sub.length?` · ${sub.join(" · ")}`:""}{e.paidFrom==="till"?" · ຈ່າຍຈາກກະ":""}</div>
+                </div>
+                <div style={{ fontSize:16,fontWeight:700,whiteSpace:"nowrap",color:"var(--ink,#1a1a2e)" }}>{K(e.amount)}</div>
+                <button onClick={()=>{ setSaved(null); setEditing(e); }} aria-label={`ແກ້ ${title}`} style={{ width:44,height:44,flexShrink:0,border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(8px * var(--r,1))",background:"var(--card,#fff)",color:"var(--ink2,#374151)",fontSize:16,cursor:"pointer",padding:0 }}>✏️</button>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
+  const tabs=(
+    <div style={{ display:"flex",gap:4,marginBottom:side?0:16,background:"var(--card,#fff)",padding:4,borderRadius:"calc(10px * var(--r,1))",width:phone?"auto":"fit-content" }}>
+        {[["list","📋 ລາຍຈ່າຍ"],["sum","📊 ສະຫຼຸບກຳໄລ"]].map(([k,l])=><button key={k} onClick={()=>show(k)} style={{ flex:1,minHeight:44,padding:"8px 18px",borderRadius:"calc(8px * var(--r,1))",border:"none",cursor:"pointer",whiteSpace:"nowrap",background:tab===k?"var(--bar,#1a1a2e)":"transparent",color:tab===k?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontWeight:tab===k?700:500,fontSize:15,fontFamily:"inherit" }}>{l}</button>)}
+      </div>
+  );
 
   return (
     <div style={{ padding:phone?"14px 12px":"20px 24px",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",background:"var(--page,#f0ece4)",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20 }}>
-        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📒 ບັນຊີ</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>Income Statement</div></div>
+        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>📒 ບັນຊີ</h1><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>Income Statement</div></div>{side&&tabs}
         <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>
           <EyeToggle masked={masked} onToggle={onToggleNumbers} />
           <input type="month" value={sel} onChange={e=>setSel(e.target.value)} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14 }} />
         </div>
       </div>
+      {!side&&tabs}
+      {/* Kept in place while the summary is open, so a half-typed bill is not lost. */}
+      <div style={{ display:tab==="sum"?"none":side?"grid":"block",gridTemplateColumns:"360px minmax(0,1fr)",gap:16,alignItems:"start" }}>{addBox}{listBox}</div>
+      {editing&&<div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:12 }}>
+        <div role="dialog" aria-label="ແກ້ລາຍຈ່າຍ" style={{ ...cardBox,padding:20,width:"100%",maxWidth:460,maxHeight:"100%",overflowY:"auto" }}>
+          <div style={{ fontSize:17,fontWeight:700,marginBottom:12 }}>✏️ ແກ້ລາຍຈ່າຍ</div>
+          <ExpenseForm key={editing.id} edit={editing} hidden={masked} expenses={expenses} onSave={saveEdit} onCancel={()=>setEditing(null)} onDelete={remove} />
+        </div>
+      </div>}
+      {tab==="sum"&&<>
       <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:20,border:"1px solid var(--line,#e5e7eb)",marginBottom:16 }}>
         <div style={{ fontSize:15,fontWeight:700,marginBottom:14 }}>📊 ລາຍງານ {sel}</div>
         {[
@@ -3557,83 +3753,30 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
           </div>
         ))}
       </div>
-      <div style={{ display:"grid",gridTemplateColumns:phone?"minmax(0,1fr)":"1fr 1fr",gap:16,marginBottom:16 }}>
-        <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
-          <div style={{ fontSize:14,fontWeight:600,marginBottom:14 }}>➕ ເພີ່ມລາຍຈ່າຍ</div>
-          <div style={{ display:"grid",gridTemplateColumns:phone?"repeat(2,minmax(0,1fr))":"1fr 1fr",gap:8,marginBottom:10 }}>
-            <select value={form.type} onChange={e=>setForm({...form,type:e.target.value})} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:13 }}>
-              <option value="fixed">🏠 ຄົງທີ່</option><option value="variable">📦 ແປຜັນ</option>
-            </select>
-            <select value={form.category} onChange={e=>setForm({...form,category:e.target.value})} style={{ padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:12 }}>
-              {EXPENSE_CATS[form.type].map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
-            </select>
-          </div>
-          {[["ຊື່ (EN)","name","text"],["ຊື່ (ລາວ)","nameLao","text"],["🏪 ຜູ້ສະໜອງ / Supplier","supplier","text"],["ຈຳນວນ (₭)","amount","number"]].map(([l,k,t])=>(
-            <div key={k} style={{ marginBottom:10 }}>
-              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>{l}</div>
-              <input type={t} value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})} style={inpStyle} />
-            </div>
-          ))}
-          <div style={{ display:"grid",gridTemplateColumns:phone?"repeat(2,minmax(0,1fr))":"1fr 1fr",gap:8,marginBottom:12 }}>
-            <div>
-              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>📅 ວັນທີ / Date</div>
-              {/* Changing the date moves the month with it; the month can still be
-                  overridden afterwards for an invoice booked to another month. */}
-              <input type="date" value={form.date} onChange={e=>setForm({...form,date:e.target.value,month:(e.target.value||"").slice(0,7)||form.month})} style={inpStyle} />
-            </div>
-            <div>
-              <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 }}>ເດືອນ / Month</div>
-              <input type="month" value={form.month} onChange={e=>setForm({...form,month:e.target.value})} style={inpStyle} />
-            </div>
-          </div>
-          <button onClick={saveExp} style={{ width:"100%",padding:10,background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",border:"none",borderRadius:"calc(8px * var(--r,1))",fontWeight:700,cursor:"pointer" }}>ບັນທຶກ</button>
-        </div>
         <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
           <div style={{ fontSize:14,fontWeight:600,marginBottom:14 }}>📊 ໝວດໝູ່</div>
           {sortedCats.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:
-            <div style={{ maxHeight:340,overflowY:"auto" }}>
+            <div>
               {sortedCats.map(c=>{
                 const pct=totalExpAll>0?(c.total/totalExpAll*100):0;
                 const isCogs=COGS_IDS.includes(c.id);
                 return(
-                  <div key={c.id} style={{ marginBottom:12 }}>
+                  <button key={c.id} onClick={()=>{ clearFind(); setFCat(c.id); show("list"); }} style={{ display:"block",width:"100%",textAlign:"left",background:"none",border:"none",padding:"6px 0",marginBottom:6,cursor:"pointer",fontFamily:"inherit",color:"inherit" }}>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}>
-                      <span style={{ fontSize:12,fontWeight:600 }}>{c.label}{isCogs&&<span style={{ marginLeft:4,fontSize:9,background:"#fef3c7",color:"var(--amber,#d97706)",padding:"1px 4px",borderRadius:3 }}>COGS</span>}</span>
-                      <span style={{ fontSize:12,fontWeight:700,color:"var(--bad,#dc2626)" }}>{K(c.total)}</span>
+                      <span style={{ fontSize:14,fontWeight:600 }}>{c.label}{isCogs&&<span style={{ marginLeft:4,fontSize:9,background:"#fef3c7",color:"var(--amber,#d97706)",padding:"1px 4px",borderRadius:3 }}>COGS</span>}</span>
+                      <span style={{ fontSize:14,fontWeight:700,color:"var(--bad,#dc2626)" }}>{K(c.total)}</span>
                     </div>
                     <div style={{ height:5,background:"var(--soft,#f3f4f6)",borderRadius:"calc(3px * var(--r,1))",overflow:"hidden",marginBottom:3 }}>
                       <div style={{ height:"100%",width:`${pct}%`,background:c.type==="fixed"?"var(--price,#7c3aed)":isCogs?"var(--amber,#d97706)":"var(--warn,#ea580c)" }} />
                     </div>
-                    <div style={{ fontSize:10,color:"var(--mute,#6b7280)" }}>{pct.toFixed(1)}% · {c.items.length} ລາຍ</div>
-                  </div>
+                    <div style={{ fontSize:12,color:"var(--mute,#6b7280)" }}>{pct.toFixed(1)}% · {c.items.length} ລາຍການ ›</div>
+                  </button>
                 );
               })}
             </div>
           }
         </div>
-      </div>
-      <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)" }}>
-        <div style={{ fontSize:14,fontWeight:600,marginBottom:12 }}>📋 ລາຍຈ່າຍທັງໝົດ</div>
-        <div style={{ maxHeight:300,overflowY:"auto" }}>
-          {monthExp.length===0?<div style={{ color:"var(--faint,#9ca3af)",textAlign:"center",padding:20,fontSize:13 }}>ຍັງບໍ່ມີ</div>:monthExp.map(e=>{
-            const cat=allCats.find(c=>c.id===e.category);
-            return(
-              <div key={e.id} style={{ display:"flex",alignItems:"center",gap:phone?"2px 8px":8,flexWrap:phone?"wrap":"nowrap",padding:"8px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
-                <span style={{ fontSize:10,padding:"2px 6px",borderRadius:"calc(4px * var(--r,1))",background:e.type==="fixed"?"var(--price-soft,#ede9fe)":"#fef3c7",color:e.type==="fixed"?"var(--price,#7c3aed)":"var(--amber,#d97706)" }}>{e.type==="fixed"?"ຄົງ":"ແປ"}</span>
-                <span style={{ fontSize:11,color:"var(--mute,#6b7280)",minWidth:phone?0:80 }}>{cat?.label}</span>
-                <span style={{ fontSize:11,color:"var(--faint,#9ca3af)",minWidth:52,whiteSpace:"nowrap" }}>{e.date?fmtDate(e.date):"—"}</span>
-                {phone&&<span style={{ order:-1,flexBasis:"100%",height:0 }} />}
-                <div style={{ flex:1,order:phone?-2:0,minWidth:phone?0:"auto",overflowWrap:phone?"anywhere":"normal" }}>
-                  <div style={{ fontSize:13,fontWeight:600 }}>{e.name}</div>
-                  {(e.nameLao||e.supplier)&&<div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{e.nameLao}{e.nameLao&&e.supplier?" · ":""}{e.supplier?`🏪 ${e.supplier}`:""}</div>}
-                </div>
-                <span style={{ fontSize:13,fontWeight:700,color:"var(--bad,#dc2626)",order:phone?-2:0 }}>{K(e.amount)}</span>
-                <button onClick={()=>delExp(e.id)} style={{ order:phone?-2:0,padding:phone?"8px 12px":"4px 8px",background:"#fee2e2",color:"var(--bad,#dc2626)",border:"none",borderRadius:"calc(6px * var(--r,1))",cursor:"pointer",fontSize:11 }}>✕</button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      </>}
     </div>
   );
 }
@@ -3700,7 +3843,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role, byWho = "" }) {
 
     // Date range filter
     if(dateFrom||dateTo){
-      const sDate=new Date(s.date).toISOString().slice(0,10);
+      const sDate=localDay(s.date);
       if(dateFrom&&sDate<dateFrom)return false;
       if(dateTo&&sDate>dateTo)return false;
     }
@@ -4478,8 +4621,8 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
       type: mi.type,
       category: kind==="spend" ? cat : "cash_drop",
       amount: amt,
-      month: now.toISOString().slice(0,7),
-      date: now.toISOString().slice(0,10),
+      month: localDay(now).slice(0,7),
+      date: localDay(now),
       supplier: cashier || null,
       paidFrom: "till",
       createdAt: now.toISOString(),
@@ -4538,11 +4681,11 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
 function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleOpen = [], onCloseStale, onOpen, onClose, onAddMove, onDeleteMove, masked, onToggleNumbers }) {
   const [expanded,setExpanded]=useState(null);
   const [moveModal,setMoveModal]=useState(null);   // "spend" | "drop" while recording
-  const todayStr=new Date().toISOString().slice(0,10);
+  const todayStr=localDay(new Date());
   // Today's takings stay visible (the person on duty counts the till against
   // them); anything from an earlier day is hidden unless the owner PIN is given.
   // An open shift is hidden too: staff count the drawer before seeing the total.
-  const KS=(sh,v)=> (masked && (!sh.closedAt || String(sh.openedAt||"").slice(0,10)!==todayStr)) ? MASK : formatKip(v);
+  const KS=(sh,v)=> (masked && (!sh.closedAt || localDay(sh.openedAt||0)!==todayStr)) ? MASK : formatKip(v);
   const KO=(v)=> masked ? MASK : formatKip(v);
   const [sortDir,setSortDir]=useState("desc");
   const [fCashier,setFCashier]=useState("all");
@@ -4646,7 +4789,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
   // arrive in sync order, which is why the list used to look shuffled.
   const visibleShifts=shifts.filter(sh=>{
     if(fCashier!=="all"&&sh.cashier!==fCashier)return false;
-    const d=String(sh.openedAt||"").slice(0,10);
+    const d=sh.openedAt?localDay(sh.openedAt):"";
     if(fFrom&&d<fFrom)return false;
     if(fTo&&d>fTo)return false;
     if(hideEmpty&&billsIn(sh)===0)return false;
@@ -5688,7 +5831,9 @@ function PosApp() {
       if (ce) {
         // Expenses have no purge marker of their own — the Reset wipes them via
         // wipeAllCloudData, so an empty cloud plus a cleared local list is enough.
-        const merged = mergeChanges(stor.get("expenses", []), ce.rows, null, 0);
+        // A change made here that has not reached the cloud yet is newer than the cloud's copy.
+        const unsent = new Set(stor.get("pendingExpenses", []));
+        const merged = mergeChanges(stor.get("expenses", []), ce.rows.filter(x => !unsent.has(x.id)), null, 0);
         stor.set("expenses", merged); setExpenses(merged);
         if (ce.cursor) stor.set("expensesCursor", ce.cursor);
         if (fullReconcile && cloudIds.expenses) { merged.forEach(e => { if (!cloudIds.expenses.has(e.id)) syncExpense(e); }); }
@@ -5776,8 +5921,9 @@ function PosApp() {
   const markPending=(listKey,id,ok)=>{ const p=stor.get(listKey,[]); if(ok){stor.set(listKey,p.filter(x=>x!==id));} else if(!p.includes(id)){stor.set(listKey,[...p,id]);} };
   const pushOrder=(o)=>{ syncOrder(o).then(ok=>markPending("pendingSales",o.id,ok)).catch(()=>markPending("pendingSales",o.id,false)); };
   const pushShift=(s)=>{ syncShift(s).then(ok=>markPending("pendingShifts",s.id,ok)).catch(()=>markPending("pendingShifts",s.id,false)); };
-  const pushExpense=(e)=>{ syncExpense(e).then(ok=>markPending("pendingExpenses",e.id,ok)).catch(()=>markPending("pendingExpenses",e.id,false)); };
+  const pushExpense=(e)=>{ markPending("pendingExpenses",e.id,false); syncExpense(e).then(ok=>markPending("pendingExpenses",e.id,ok)).catch(()=>markPending("pendingExpenses",e.id,false)); };
   const addExpense=(e)=>{ const u=[...expenses,e]; setExpenses(u); stor.set("expenses",u); pushExpense(e); };
+  const editExpense=(e)=>{ const u=expenses.map(x=>x.id===e.id?e:x); setExpenses(u); stor.set("expenses",u); pushExpense(e); };
   // Cash leaving the till. It is an expense row like any other, plus the shift it
   // must be deducted from at closing.
   const addCashMove=(row)=>{ if(!currentShift)return; addExpense({ ...row, shiftId: currentShift.id }); };
@@ -5827,7 +5973,7 @@ function PosApp() {
   const openShift=({cash,notes})=>{ const s={id:genId(),openedAt:new Date().toISOString(),openingCash:cash,cashier:who,notes};const u=[...shifts,s];setShifts(u);stor.set("shifts",u);pushShift(s);setShiftModal(null); };
   const closeShift=({cash,notes,expected,take,targetId})=>{ const tid=targetId||currentShift.id;
     // Money taken out at closing is a till movement, never a cost.
-    if(take>0){ const now=new Date().toISOString(); addExpense({ id:genId(), name:"ເອົາອອກຕອນປິດກະ", nameLao:moveInfo("drop").en, type:moveInfo("drop").type, category:"cash_drop", amount:take, month:now.slice(0,7), date:now.slice(0,10), supplier:who, paidFrom:"till", createdAt:now, deleted:false, shiftId:tid }); }
+    if(take>0){ const now=new Date().toISOString(); addExpense({ id:genId(), name:"ເອົາອອກຕອນປິດກະ", nameLao:moveInfo("drop").en, type:moveInfo("drop").type, category:"cash_drop", amount:take, month:localDay(now).slice(0,7), date:localDay(now), supplier:who, paidFrom:"till", createdAt:now, deleted:false, shiftId:tid }); }
     const u=shifts.map(s=>s.id===tid?{...s,closedAt:new Date().toISOString(),closingCash:cash,expectedCash:expected,variance:cash-expected,notes:(s.notes?s.notes+" | ":"")+(notes||"")+byWho}:s);setShifts(u);stor.set("shifts",u);pushShift(u.find(s=>s.id===tid));setShiftModal(null); };
 
   const resetTestData=async()=>{
@@ -5898,7 +6044,7 @@ function PosApp() {
       {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
-      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
+      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onEditExpense={editExpense} onDeleteExpense={deleteExpense} />}
       {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
     </div>
   );
@@ -5928,7 +6074,7 @@ function PosApp() {
         {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
-      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
+      {view==="accounting"&&<AccountingView phone={mode==="phone"} sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onEditExpense={editExpense} onDeleteExpense={deleteExpense} />}
         {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
       </div>
       <div style={{ position:"fixed",bottom:0,left:0,right:0,height:"calc(64px + env(safe-area-inset-bottom, 0px))",background:"var(--bar,#1a1a2e)",display:"flex",alignItems:"flex-start",paddingBottom:"env(safe-area-inset-bottom, 0px)",zIndex:200,borderTop:"1px solid rgba(255,255,255,0.08)",boxSizing:"border-box" }}>
