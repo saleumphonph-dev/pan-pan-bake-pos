@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { useWindowSize } from "./src/hooks/useWindowSize.js";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from "recharts";
-import { syncOrder, syncShift, syncExpense, syncStaff, syncAttendance, syncRecipe, syncProduction, checkConnection, wipeAllCloudData, fetchSalesSince, fetchShiftsSince, fetchExpensesSince, fetchStaffSince, fetchAttendanceSince, fetchRecipesSince, fetchProductionSince, fetchRowIds, fetchSettingsMeta, fetchSettingValues, syncSetting, uploadMenuPhoto } from "./src/lib/supabase.js";
+import { supabase, syncOrder, syncShift, syncExpense, syncStaff, syncAttendance, syncRecipe, syncProduction, checkConnection, wipeAllCloudData, fetchSalesSince, fetchShiftsSince, fetchExpensesSince, fetchStaffSince, fetchAttendanceSince, fetchRecipesSince, fetchProductionSince, fetchRowIds, fetchSettingsMeta, fetchSettingValues, syncSetting, uploadMenuPhoto } from "./src/lib/supabase.js";
 import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from "./src/lib/push.js";
 
 // ============================================================
@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-6";
+const BUILD_VERSION = "2027.01.01-7";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -3459,7 +3459,10 @@ function AccountingView({ sales, expenses, masked, onToggleNumbers, onAddExpense
 // ============================================================
 // SALES HISTORY
 // ============================================================
-function SalesHistoryView({ sales, setSales, shopInfo, role }) {
+function SalesHistoryView({ sales, setSales, shopInfo, role, byWho = "" }) {
+  // Cashiers can reprint and cancel today's bills; older ones and totals need a manager.
+  const todayOnly = role==="cashier", today = new Date().toDateString();
+  const pool = todayOnly ? sales.filter(s=>new Date(s.date).toDateString()===today) : sales;
   const [search,setSearch]=useState("");
   const [dateFrom,setDateFrom]=useState("");
   const [dateTo,setDateTo]=useState("");
@@ -3475,7 +3478,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
   const pendingSet=new Set(pendingIds);
   const markPending=(id,ok)=>{ const p=stor.get("pendingSales",[]); const n=ok?p.filter(x=>x!==id):(p.includes(id)?p:[...p,id]); stor.set("pendingSales",n); setPendingIds(n); };
   const voidOrder=(order,reason,print)=>{
-    const voidedOrder={...order,voided:true,voidReason:reason,voidedAt:new Date().toISOString()};
+    const voidedOrder={...order,voided:true,voidReason:reason+byWho,voidedAt:new Date().toISOString()};
     const updated=sales.map(s=>s.id===order.id?voidedOrder:s);
     setSales(updated); stor.set("sales",updated); setVoidTarget(null);
     if(print) setTimeout(()=>printReceipt(voidedOrder,shopInfo),150);
@@ -3500,7 +3503,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
 
   // Reliable newest-first order (sorted by date/time — the merge/Map order isn't
   // guaranteed chronological once bills arrive from multiple devices).
-  const filteredAll=sales.filter(s=>{
+  const filteredAll=pool.filter(s=>{
     if(s.deleted)return false; // removed bills are hidden everywhere
     // Text search: bill ID, item name (EN/Lao), or the customer remark (note)
     const q=search.trim().toLowerCase();
@@ -3578,10 +3581,10 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
   return (
     <div style={{ padding:"20px 24px",fontFamily:"'Noto Sans Lao',sans-serif",background:"#f0ece4",minHeight:"100vh" }}>
       <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:10 }}>
-        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>🧾 ປະຫວັດການຂາຍ</h1><div style={{ fontSize:13,color:"#6b7280" }}>{sales.length} ໃບ</div></div>
+        <div><h1 style={{ margin:0,fontSize:22,fontWeight:700 }}>🧾 ປະຫວັດການຂາຍ</h1><div style={{ fontSize:13,color:"#6b7280" }}>{todayOnly?"ມື້ນີ້ · ":""}{pool.length} ໃບ</div></div>
         <div style={{ display:"flex",gap:8 }}>
           <button onClick={syncNow} style={{ padding:"9px 14px",background:"#fff",color:"#2563eb",border:"1px solid #bfdbfe",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13 }}>🔄 Sync now</button>
-          <button onClick={printHistory} style={{ padding:"9px 16px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13 }}>🖨️ ພິມ / Print</button>
+          {!todayOnly&&<button onClick={printHistory} style={{ padding:"9px 16px",background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:13 }}>🖨️ ພິມ / Print</button>}
         </div>
       </div>
       {syncMsg&&<div style={{ background:"#eff6ff",color:"#1d4ed8",border:"1px solid #bfdbfe",borderRadius:8,padding:"8px 12px",fontSize:13,marginBottom:12 }}>{syncMsg}</div>}
@@ -3589,7 +3592,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
       {/* Search & Date Filters */}
       <div style={{ display:"flex",gap:8,alignItems:"center",marginBottom:20,flexWrap:"wrap" }}>
         <input placeholder="🔍 ຄົ້ນຫາ ບິນ / ສິນຄ້າ / ຊື່ລູກຄ້າ..." value={search} onChange={e=>setSearch(e.target.value)} style={{ padding:"8px 14px",borderRadius:20,border:"1px solid #e5e7eb",fontSize:13,flex:1,minWidth:200 }} />
-        <div style={{ display:"flex",gap:6,alignItems:"center",flexWrap:"wrap" }}>
+        <div style={{ display:todayOnly?"none":"flex",gap:6,alignItems:"center",flexWrap:"wrap" }}>
           <label style={{ fontSize:12,color:"#6b7280",whiteSpace:"nowrap" }}>ວັນທີ່ເລີ່ມ:</label>
           <input type="date" value={dateFrom} onChange={e=>setDateFrom(e.target.value)} style={{ padding:"6px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:12 }} />
           <label style={{ fontSize:12,color:"#6b7280",whiteSpace:"nowrap" }}>ວັນທີ່ສິ້ນ:</label>
@@ -3677,7 +3680,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role }) {
 // ============================================================
 // ADMIN with Add-ons management
 // ============================================================
-function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons, qrImage, setQrImage, shopInfo, setShopInfo, role, onResetTestData, onPushAll, feeCfg, onSaveFeeCfg }) {
+function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons, qrImage, setQrImage, shopInfo, setShopInfo, role, onResetTestData, onPushAll, feeCfg, onSaveFeeCfg, people }) {
   const [tab,setTab]=useState("menu");
   const [editItem,setEditItem]=useState(null);
   const [filterCat,setFilterCat]=useState("all");
@@ -3781,7 +3784,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
       <h1 style={{ margin:"0 0 4px",fontSize:22,fontWeight:700 }}>⚙️ ຈັດການລະບົບ</h1>
       <div style={{ fontSize:13,color:"#6b7280",marginBottom:16 }}>Admin Settings</div>
       <div style={{ display:"flex",gap:4,marginBottom:16,background:"#fff",padding:4,borderRadius:10,width:"fit-content",flexWrap:"wrap" }}>
-        {[["menu","🍞 ເມນູ"],["categories","📂 ໝວດ"],["addons","✨ Add-ons"],["settings","🏪 ຮ້ານ"],["qr","📲 QR"],["printer","🖨️ ເຄື່ອງພິມ"],["notify","🔔 ແຈ້ງເຕືອນ"],...(role==="owner"?[["system","⚙️ ລະບົບ"]]:[])].map(([v,l])=>(
+        {[["menu","🍞 ເມນູ"],["categories","📂 ໝວດ"],["addons","✨ Add-ons"],["settings","🏪 ຮ້ານ"],["qr","📲 QR"],["printer","🖨️ ເຄື່ອງພິມ"],["notify","🔔 ແຈ້ງເຕືອນ"],...(role==="owner"?[["people","🔑 ຜູ້ໃຊ້"],["system","⚙️ ລະບົບ"]]:[])].map(([v,l])=>(
           <button key={v} onClick={()=>setTab(v)} style={{ padding:"8px 14px",borderRadius:8,border:"none",cursor:"pointer",background:tab===v?"#1a1a2e":"transparent",color:tab===v?"#f4d03f":"#374151",fontWeight:tab===v?700:500,fontSize:13 }}>{l}</button>
         ))}
       </div>
@@ -4058,6 +4061,8 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
           </div>
         </div>
       )}
+
+      {tab==="people"&&role==="owner"&&<PeopleTab {...people} />}
 
       {tab==="system"&&role==="owner"&&(
         <div>
@@ -4899,22 +4904,281 @@ const NAV=[
   {id:"shift",label:"ກະ",icon:"🌗",roles:["cashier","manager","owner"]},
   {id:"dashboard",label:"Dashboard",icon:"📊",roles:["manager","owner"]},
   {id:"report",label:"ລາຍງານ",icon:"📈",roles:["manager","owner"]},
-  {id:"history",label:"ປະຫວັດ",icon:"🧾",roles:["manager","owner"]},
+  {id:"history",label:"ປະຫວັດ",icon:"🧾",roles:["cashier","manager","owner"]},
   {id:"staff",label:"ພະນັກງານ",icon:"👥",roles:["manager","owner"]},
   {id:"production",label:"ຜະລິດ",icon:"🍞",roles:["cashier","manager","owner"]},
   {id:"recipe",label:"ຕົ້ນທຶນ",icon:"🧮",roles:["owner"]},
   {id:"accounting",label:"ບັນຊີ",icon:"📒",roles:["manager","owner"]},
   {id:"admin",label:"ຈັດການ",icon:"⚙️",roles:["manager","owner"]},
 ];
-const ROLES={ cashier:{label:"ພະນັກງານ",en:"Cashier",pin:"1234"}, manager:{label:"ຜູ້ຈັດການ",en:"Manager",pin:"5555"}, owner:{label:"ເຈົ້າຂອງ",en:"Owner",pin:"556559"} };
+const ROLES={ cashier:{label:"ພະນັກງານ",en:"Cashier"}, manager:{label:"ຜູ້ຈັດການ",en:"Manager"}, owner:{label:"ເຈົ້າຂອງ",en:"Owner"} };
+
+// ============================================================
+// PERSONAL LOGINS
+// PINs are checked by the database, which keeps only scrambled copies. Nothing in
+// this file or in `settings` can reveal or change one.
+// ============================================================
+const LOGIN_WHY = {
+  wrong:"PIN ບໍ່ຖືກຕ້ອງ", none:"ຊື່ນີ້ຍັງໃຊ້ບໍ່ໄດ້ — ແຈ້ງເຈົ້າຂອງ", format:"PIN ຕ້ອງເປັນເລກ 4–8 ຕົວ",
+  owner_short:"PIN ເຈົ້າຂອງຕ້ອງມີ 6 ຕົວຂຶ້ນໄປ", easy:"PIN ນີ້ເດົາງ່າຍເກີນໄປ ລອງເລກອື່ນ", same:"ຕ້ອງເປັນ PIN ໃໝ່ ບໍ່ຊ້ຳອັນເກົ່າ",
+  closed:"ໝົດເວລາຕັ້ງລະຫັດເຈົ້າຂອງ", name:"ກວດຊື່ອີກຄັ້ງ", last_owner:"ຕ້ອງມີເຈົ້າຂອງຢ່າງໜ້ອຍ 1 ຄົນ", not_owner:"ສະເພາະເຈົ້າຂອງ",
+  must_change:"ເຂົ້າລະບົບ ແລະ ປ່ຽນ PIN ກ່ອນ", nobody:"ຕັ້ງ PIN ໃຫ້ພະນັກງານຢ່າງໜ້ອຍ 1 ຄົນກ່ອນ", differ:"PIN ສອງຄັ້ງບໍ່ຄືກັນ",
+  offline:"ບໍ່ມີອິນເຕີເນັດ ລອງໃໝ່", offline_new:"ບໍ່ມີອິນເຕີເນັດ — ຊື່ນີ້ຍັງບໍ່ເຄີຍເຂົ້າໃນເຄື່ອງນີ້", server:"ລະບົບຂັດຂ້ອງ ລອງໃໝ່",
+};
+const whyText = (x) => x.why === "locked" ? `ໃສ່ຜິດຫຼາຍເທື່ອ — ລໍຖ້າ ${Math.max(1,Math.ceil((x.wait||60)/60))} ນາທີ` : LOGIN_WHY[x.why] || LOGIN_WHY.server;
+
+async function posRpc(fn, args) {
+  if (!supabase) return { ok:false, why:"offline" };
+  try {
+    const late = new Promise(res => setTimeout(() => res({ error:{} }), 10000));
+    const { data, error } = await Promise.race([supabase.rpc(fn, args || {}), late]);
+    if (error) return { ok:false, why: error.code ? "server" : "offline" };
+    return data;
+  } catch { return { ok:false, why:"offline" }; }
+}
+
+// So selling can go on without internet, a device remembers a scrambled copy of the
+// PIN of people who already logged in on it. It is never used while online.
+const scramble = async (pin, salt) => {
+  const e = new TextEncoder(), k = await crypto.subtle.importKey("raw", e.encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const b = await crypto.subtle.deriveBits({ name:"PBKDF2", hash:"SHA-256", salt:e.encode(salt), iterations:200000 }, k, 256);
+  return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2,"0")).join("");
+};
+const rememberPin = async (who, pin) => { try {
+  const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
+  const hash = await scramble(pin, salt);
+  stor.set("offlinePins", { ...stor.get("offlinePins", {}), [who.id]:{ salt, hash, name:who.name, role:who.role } });
+} catch { /* offline login is a convenience only */ } };
+const offlineLogin = async (id, pin) => { try {
+  const all = stor.get("offlinePins", {}), c = all[id];
+  if (!c) return { ok:false, why:"offline_new" };
+  if (c.until > Date.now()) return { ok:false, why:"locked", wait:(c.until-Date.now())/1000 };
+  if (await scramble(pin, c.salt) === c.hash) { stor.set("offlinePins", { ...all, [id]:{ ...c, fails:0, until:0 } }); return { ok:true, id, name:c.name, role:c.role }; }
+  const fails = (c.fails||0) + 1, until = fails % 5 === 0 ? Date.now() + 300000 : 0;
+  stor.set("offlinePins", { ...all, [id]:{ ...c, fails, until } });
+  return until ? { ok:false, why:"locked", wait:300 } : { ok:false, why:"wrong" };
+} catch { return { ok:false, why:"offline" }; } };
+const loginPerson = async (id, pin, keep = true) => {
+  const x = await posRpc("pos_login", { p_id:id, p_pin:pin });
+  if (x.why === "offline") return offlineLogin(id, pin);
+  if (keep && x.ok && !x.must_change) rememberPin(x, pin);
+  return x;
+};
+
+// Own keypad: no phone keyboard, no password-saving pop-ups. Also takes typed digits.
+function PinPad({ title, sub, error, busy, onDone, onBack }) {
+  const [pin, setPin] = useState("");
+  useEffect(() => { setPin(""); }, [title, error]);
+  const add = (d) => setPin(p => p.length < 8 ? p + d : p);
+  const ok = pin.length >= 4 && !busy;
+  const go = () => { if (ok) onDone(pin); };
+  useEffect(() => {
+    const f = (e) => { if (e.target?.tagName === "INPUT") return; if (/^[0-9]$/.test(e.key)) add(e.key); else if (e.key === "Backspace") setPin(p => p.slice(0,-1)); else if (e.key === "Enter") { e.preventDefault(); go(); } };
+    window.addEventListener("keydown", f); return () => window.removeEventListener("keydown", f);
+  });
+  const key = (x, on, st) => <button key={x} aria-label={x} onClick={on} disabled={busy} style={{ height:58,borderRadius:12,border:"none",background:"rgba(255,255,255,0.12)",color:"#fff",fontSize:24,fontWeight:700,cursor:"pointer",fontFamily:"inherit",...st }}>{x}</button>;
+  return (
+    <div>
+      <div style={{ fontSize:18,fontWeight:700,color:"#fff",textAlign:"center" }}>{title}</div>
+      {sub && <div style={{ fontSize:13,color:"#d1d5db",textAlign:"center",marginTop:4 }}>{sub}</div>}
+      <div aria-label="pin" style={{ display:"flex",justifyContent:"center",gap:10,height:16,margin:"16px 0 10px" }}>
+        {Array.from({ length:Math.max(4,pin.length) }, (_,i) => <span key={i} style={{ width:14,height:14,borderRadius:"50%",background:i<pin.length?"#f4d03f":"rgba(255,255,255,0.22)" }} />)}
+      </div>
+      <div role="status" style={{ minHeight:20,fontSize:14,fontWeight:600,color:"#fca5a5",textAlign:"center",marginBottom:8 }}>{busy ? <span style={{ color:"#d1d5db" }}>ກຳລັງກວດ...</span> : error && !pin ? error : ""}</div>
+      <div style={{ display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8 }}>
+        {["1","2","3","4","5","6","7","8","9"].map(d => key(d, () => add(d)))}
+        {key("⌫", () => setPin(p => p.slice(0,-1)))}
+        {key("0", () => add("0"))}
+        {key("✓", go, { background:ok?"#f4d03f":"rgba(255,255,255,0.06)",color:ok?"#1a1a2e":"#6b7280" })}
+      </div>
+      {onBack && <button onClick={onBack} disabled={busy} style={{ width:"100%",marginTop:12,padding:12,background:"none",border:"none",color:"#d1d5db",fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປ</button>}
+    </div>
+  );
+}
+
+const ROLE_TINT = { cashier:"#86efac", manager:"#93c5fd", owner:"#f4d03f" };
+function LoginPanel({ info, me, refresh, onLogin, onCancel, onLogout }) {
+  const [who, setWho] = useState(null);
+  const [step, setStep] = useState("pick");  // pick → pin → new1 → new2, or claim → new1 → new2
+  const [old, setOld] = useState("");
+  const [first, setFirst] = useState("");
+  const [name, setName] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { refresh(); }, []);
+  const people = info?.people?.filter(x => x.ready) || [];
+  const reset = () => { setWho(null); setStep("pick"); setErr(""); setOld(""); setFirst(""); };
+  const fail = (x) => setErr(whyText(x));
+  const claiming = who === "claim";
+  const run = async (f) => { if (busy) return; setBusy(true); setErr(""); try { await f(); } finally { setBusy(false); } };
+  const enter = (pin) => run(async () => {
+    const x = await loginPerson(who.id, pin);
+    if (!x.ok) { fail(x); return; }
+    if (x.must_change || who.change) { setOld(pin); setStep("new1"); return; }
+    onLogin(x);
+  });
+  const second = (pin) => run(async () => {
+    if (pin !== first) { setStep("new1"); fail({ why:"differ" }); return; }
+    const x = claiming ? await posRpc("pos_claim_owner", { p_name:name.trim(), p_pin:pin }) : await posRpc("pos_change_pin", { p_id:who.id, p_old:old, p_new:pin });
+    if (!x.ok) { setStep("new1"); fail(x); return; }
+    await rememberPin(x, pin); await refresh(); onLogin(x);
+  });
+  const link = { width:"100%",marginTop:10,padding:12,background:"none",border:"none",color:"#d1d5db",fontSize:14,cursor:"pointer",fontFamily:"inherit" };
+  return (
+    <div role="dialog" aria-label="login" style={{ position:"fixed",inset:0,zIndex:1200,background:"#1a1a2e",overflowY:"auto",fontFamily:"'Noto Sans Lao',sans-serif" }}>
+      <div style={{ minHeight:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:16,boxSizing:"border-box" }}>
+        <div style={{ textAlign:"center",marginBottom:18 }}>
+          <span style={{ fontSize:30 }}>🥐</span>
+          <div style={{ fontSize:20,fontWeight:700,color:"#f4d03f",letterSpacing:2 }}>PAN PAN BAKE</div>
+        </div>
+        <div style={{ width:"100%",maxWidth:step==="pick"?460:320 }}>
+          {step==="pick" && (<>
+            <div style={{ fontSize:18,fontWeight:700,color:"#fff",textAlign:"center",marginBottom:14 }}>{people.length?"ໃຜກຳລັງໃຊ້?":"ເຂົ້າສູ່ລະບົບ"}</div>
+            <div style={{ display:"flex",flexWrap:"wrap",justifyContent:"center",gap:10 }}>
+              {people.map(x => (
+                <button key={x.id} onClick={()=>{ setWho(x); setErr(""); setStep("pin"); }} style={{ padding:"16px 8px",borderRadius:14,border:me?.id===x.id?"2px solid #f4d03f":"2px solid transparent",background:"rgba(255,255,255,0.1)",color:"#fff",cursor:"pointer",fontFamily:"inherit",minHeight:78,width:140 }}>
+                  <div style={{ fontSize:17,fontWeight:700,overflowWrap:"anywhere" }}>{x.name}</div>
+                  <div style={{ fontSize:12,color:ROLE_TINT[x.role],marginTop:3 }}>{ROLES[x.role]?.label}</div>
+                </button>
+              ))}
+            </div>
+            {info?.setup && <div style={{ background:"rgba(244,208,63,0.12)",border:"1px solid #f4d03f",borderRadius:14,padding:16 }}>
+              <div style={{ color:"#fde68a",fontSize:14,marginBottom:10 }}>ຕັ້ງລະຫັດເຈົ້າຂອງຄັ້ງທຳອິດ: ໃສ່ຊື່ຂອງທ່ານ</div>
+              <input aria-label="owner name" value={name} onChange={e=>setName(e.target.value)} maxLength={40} placeholder="ຊື່" style={{ width:"100%",padding:12,borderRadius:10,border:"none",fontSize:16,boxSizing:"border-box",marginBottom:10 }} />
+              <button disabled={!name.trim()} onClick={()=>{ setWho("claim"); setErr(""); setStep("new1"); }} style={{ width:"100%",padding:13,borderRadius:10,border:"none",background:name.trim()?"#f4d03f":"#4b5563",color:"#1a1a2e",fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>ຕໍ່ໄປ → ຕັ້ງ PIN</button>
+            </div>}
+            {!people.length && !info?.setup && <div style={{ color:"#d1d5db",fontSize:14,textAlign:"center",lineHeight:1.7 }}>{info?"ຍັງບໍ່ໄດ້ຕັ້ງຜູ້ໃຊ້ — ແຈ້ງເຈົ້າຂອງ":"ກຳລັງໂຫຼດ... ຕ້ອງມີອິນເຕີເນັດສຳລັບຄັ້ງທຳອິດ"}<br/><button onClick={refresh} style={{ ...link,width:"auto" }}>🔄 ລອງໃໝ່</button></div>}
+            {me?.id && people.some(x=>x.id===me.id) && <button onClick={()=>{ setWho({ ...me,change:true }); setErr(""); setStep("pin"); }} style={link}>🔑 ປ່ຽນ PIN ຂອງ {me.name}</button>}
+            {onCancel && <button onClick={onCancel} style={{ ...link,background:"rgba(255,255,255,0.1)",borderRadius:12,color:"#fff",fontWeight:700 }}>← ກັບໄປຂາຍຕໍ່</button>}
+            {onLogout && people.length>0 && <button onClick={onLogout} style={link}>🔓 ອອກຈາກລະບົບ</button>}
+          </>)}
+          {step==="pin" && <PinPad key="pin" title={who.name} sub={who.change?"ໃສ່ PIN ປັດຈຸບັນ":"ໃສ່ PIN ແລ້ວກົດ ✓"} error={err} busy={busy} onDone={enter} onBack={reset} />}
+          {step==="new1" && <PinPad key="new1" title="ຕັ້ງ PIN ໃໝ່ຂອງທ່ານ" sub={claiming||who.role==="owner"?"ເລກ 6–8 ຕົວ, ຢ່າບອກໃຜ":"ເລກ 4–8 ຕົວ, ຢ່າບອກໃຜ"} error={err} busy={busy} onDone={(p)=>{ setFirst(p); setErr(""); setStep("new2"); }} onBack={reset} />}
+          {step==="new2" && <PinPad key="new2" title="ໃສ່ PIN ໃໝ່ອີກຄັ້ງ" error={err} busy={busy} onDone={second} onBack={()=>setStep("new1")} />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Asks for an owner's PIN on someone else's login, e.g. to show hidden numbers.
+function OwnerAsk({ owners, title, onOk, onCancel }) {
+  const [id, setId] = useState(owners[0]?.id);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async (pin) => { setBusy(true); setErr(""); const x = await loginPerson(id, pin, false); setBusy(false);  // not kept on a device the owner only visits
+    if (x.ok && x.role==="owner" && !x.must_change) onOk({ id, pin, name:x.name }); else setErr(whyText(x.ok ? { why:x.must_change?"must_change":"not_owner" } : x)); };
+  return (
+    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",zIndex:1150,display:"flex",alignItems:"center",justifyContent:"center",padding:12 }}>
+      <div role="dialog" aria-label="owner pin" style={{ background:"#1a1a2e",borderRadius:18,padding:22,width:"100%",maxWidth:340,boxSizing:"border-box",maxHeight:"96vh",overflowY:"auto" }}>
+        {!owners.length ? (<><div style={{ color:"#fff",fontSize:15,textAlign:"center",lineHeight:1.7 }}>ເຈົ້າຂອງຍັງບໍ່ໄດ້ຕັ້ງ PIN</div><button onClick={onCancel} style={{ width:"100%",marginTop:12,padding:12,borderRadius:10,border:"none",fontWeight:700,cursor:"pointer" }}>ປິດ</button></>) : (<>
+          {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:20,border:"none",background:id===o.id?"#f4d03f":"rgba(255,255,255,0.12)",color:id===o.id?"#1a1a2e":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
+          <PinPad title={title} sub={`PIN ຂອງ ${owners.find(o=>o.id===id)?.name||"ເຈົ້າຂອງ"}`} error={err} busy={busy} onDone={go} onBack={onCancel} />
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+// Owner page: who may use the POS, and as what.
+function PeopleTab({ staff, info, refresh, me, onOpenLogin }) {
+  const [key, setKey] = useState(null);     // the owner's id + PIN, kept only while this page is open
+  const [msg, setMsg] = useState(null);     // { bad, text }
+  const [temp, setTemp] = useState(null);   // { name, pin } shown once
+  const [busy, setBusy] = useState(false);
+  const [extra, setExtra] = useState("");
+  useEffect(() => { refresh(); }, []);
+  const people = info?.people || [], owners = people.filter(x => x.role==="owner" && x.ready);
+  const box = { background:"#fff",borderRadius:14,padding:18,border:"1px solid #e5e7eb",marginBottom:14 };
+  const bt = (bg,fg) => ({ padding:"10px 14px",borderRadius:10,border:"none",background:bg,color:fg,fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit" });
+  if (!owners.length) return (
+    <div style={box}>
+      <div style={{ fontSize:16,fontWeight:700,marginBottom:6 }}>🔑 ຊື່ ແລະ PIN ສ່ວນຕົວ</div>
+      <div style={{ fontSize:13,color:"#6b7280",marginBottom:12,lineHeight:1.7 }}>{info?.setup?"ເລີ່ມຈາກຕັ້ງ PIN ຂອງເຈົ້າຂອງ":"ຍັງບໍ່ໄດ້ເປີດໃຫ້ຕັ້ງຄ່າ"}</div>
+      {info?.setup ? <button onClick={onOpenLogin} style={bt("#1a1a2e","#f4d03f")}>ຕັ້ງ PIN ເຈົ້າຂອງ →</button> : <button onClick={refresh} style={bt("#f3f4f6","#374151")}>🔄 ກວດອີກຄັ້ງ</button>}
+    </div>
+  );
+  if (!key) return <div style={{ ...box,background:"#1a1a2e",maxWidth:340 }}><OwnerInline owners={owners} me={me} onOk={setKey} /></div>;
+  const call = async (fn, args, done) => {
+    if (busy) return; setBusy(true); setMsg(null);
+    const x = await posRpc(fn, { p_owner:key.id, p_owner_pin:key.pin, ...args });
+    await refresh(); setBusy(false);
+    if (x.ok) { done && done(); } else { setMsg({ bad:true, text:whyText(x) }); if (["wrong","locked"].includes(x.why)) setKey(null); }
+  };
+  const save = (x, ch, pin) => call("pos_save_person", { p_id:x.id, p_name:ch.name||x.name, p_role:ch.role||x.role, p_active:ch.active!==false, p_pin:pin||null }, () => { if (pin) setTemp({ name:x.name, pin }); else setMsg({ text:"ບັນທຶກແລ້ວ ✓" }); });
+  const newPin = () => { for (;;) { const n = String(crypto.getRandomValues(new Uint32Array(1))[0] % 10000).padStart(4,"0"); if (!/^(.)\1+$/.test(n) && !"01234567890".includes(n) && !"9876543210".includes(n)) return n; } };
+  const label = (p) => p.nameLao || p.name;
+  const list = [...people, ...staff.filter(p => !p.deleted && p.active!==false && !people.some(x=>x.id===p.id)).map(p => ({ id:p.id, name:String(label(p)||"").trim(), role:null, job:p.position }))];
+  return (
+    <div style={{ maxWidth:760 }}>
+      {msg && <div role="status" style={{ ...box,padding:12,fontSize:14,fontWeight:600,color:msg.bad?"#b91c1c":"#15803d",background:msg.bad?"#fef2f2":"#f0fdf4" }}>{msg.text}</div>}
+      {temp && <div role="alert" style={{ ...box,background:"#fffbeb",border:"2px solid #f4d03f" }}>
+        <div style={{ fontSize:14 }}>PIN ຊົ່ວຄາວຂອງ <b>{temp.name}</b> (ສະແດງຄັ້ງດຽວ)</div>
+        <div style={{ fontSize:34,fontWeight:700,letterSpacing:8,margin:"4px 0" }}>{temp.pin}</div>
+        <div style={{ fontSize:13,color:"#6b7280",marginBottom:10 }}>ບອກສະເພາະ {temp.name}. ຕອນເຂົ້າຄັ້ງທຳອິດ ຕ້ອງຕັ້ງ PIN ຂອງຕົນເອງ.</div>
+        <button onClick={()=>setTemp(null)} style={bt("#1a1a2e","#f4d03f")}>ຈົດແລ້ວ ✓</button>
+      </div>}
+      <div style={box}>
+        <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>🔑 ໃຜໃຊ້ POS ໄດ້</div>
+        <div style={{ fontSize:13,color:"#6b7280",marginBottom:10,lineHeight:1.7 }}>ພະນັກງານ: ຂາຍ, ກະ, ຜະລິດ, ບິນມື້ນີ້ · ຜູ້ຈັດການ: ເບິ່ງບິນທັງໝົດ, ບັນຊີ, ຈັດການເມນູ · ເຈົ້າຂອງ: ທຸກຢ່າງ</div>
+        {list.map(x => (
+          <div key={x.id} data-person={x.name} style={{ display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",padding:"10px 0",borderTop:"1px solid #f3f4f6" }}>
+            <div style={{ flex:"1 1 130px",minWidth:0 }}>
+              <div style={{ fontSize:15,fontWeight:700 }}>{x.name}</div>
+              <div style={{ fontSize:12,color:"#6b7280" }}>{x.role?(x.ready?"ໃຊ້ໄດ້":"ຍັງບໍ່ມີ PIN"):(x.job||"ຍັງບໍ່ໃຊ້ POS")}</div>
+            </div>
+            <select aria-label={`role ${x.name}`} disabled={busy} value={x.role||""} onChange={e=>{ const v=e.target.value; if (!v) { if (window.confirm(`ບໍ່ໃຫ້ ${x.name} ໃຊ້ POS ອີກ?`)) save(x,{ active:false }); } else save(x,{ role:v }, x.role?null:newPin()); }} style={{ padding:"10px 8px",borderRadius:10,border:"1px solid #d1d5db",fontSize:14,background:"#fff" }}>
+              <option value="">ບໍ່ໃຊ້ POS</option>
+              {Object.entries(ROLES).map(([k,v]) => <option key={k} value={k}>{v.label}</option>)}
+            </select>
+            {x.role && x.id!==key.id && <button disabled={busy} onClick={()=>{ if (!x.ready || window.confirm(`ອອກ PIN ໃໝ່ໃຫ້ ${x.name}? PIN ເກົ່າຈະໃຊ້ບໍ່ໄດ້`)) save(x,{}, newPin()); }} style={bt("#f3f4f6","#374151")}>PIN ໃໝ່</button>}
+          </div>
+        ))}
+        <div style={{ display:"flex",gap:8,marginTop:12 }}>
+          <input aria-label="other name" value={extra} onChange={e=>setExtra(e.target.value)} maxLength={40} placeholder="ເພີ່ມຄົນອື່ນ: ຊື່" style={{ flex:1,minWidth:0,padding:10,borderRadius:10,border:"1px solid #d1d5db",fontSize:14 }} />
+          <button disabled={!extra.trim()||busy} onClick={()=>{ const n=extra.trim(); setExtra(""); save({ id:"p-"+genId(), name:n, role:"cashier" },{}, newPin()); }} style={bt(extra.trim()?"#1a1a2e":"#e5e7eb",extra.trim()?"#f4d03f":"#9ca3af")}>+ ເພີ່ມ</button>
+        </div>
+      </div>
+      <div style={{ ...box,border:info.enforce?"2px solid #86efac":"2px solid #fcd34d" }}>
+        <div style={{ fontSize:15,fontWeight:700,marginBottom:6 }}>{info.enforce?"✅ ທຸກເຄື່ອງໃຊ້ຊື່ສ່ວນຕົວແລ້ວ":"ຂັ້ນຕອນສຸດທ້າຍ: ເລີ່ມໃຊ້ທຸກເຄື່ອງ"}</div>
+        {!info.enforce && <><div style={{ fontSize:13,color:"#6b7280",marginBottom:10,lineHeight:1.7 }}>ເມື່ອທຸກຄົນມີ PIN ແລ້ວ ກົດປຸ່ມນີ້. ເຄື່ອງທີ່ຍັງໃຊ້ແບບເກົ່າ ຈະໃຫ້ເລືອກຊື່ ພາຍໃນ 5 ນາທີ (ຫຼັງຂາຍບິນທີ່ຄ້າງຢູ່ແລ້ວ).</div>
+        <button disabled={busy} onClick={()=>{ if (window.confirm("ເລີ່ມໃຊ້ຊື່ສ່ວນຕົວທຸກເຄື່ອງ?")) call("pos_enforce",{ p_on:true },()=>setMsg({ text:"ເລີ່ມໃຊ້ແລ້ວ ✓" })); }} style={bt("#16a34a","#fff")}>ເລີ່ມໃຊ້ຊື່ສ່ວນຕົວ</button></>}
+      </div>
+    </div>
+  );
+}
+function OwnerInline({ owners, me, onOk }) {
+  const [id, setId] = useState(owners.find(o=>o.id===me?.id)?.id || owners[0].id);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async (pin) => { setBusy(true); setErr(""); const x = await posRpc("pos_login", { p_id:id, p_pin:pin }); setBusy(false); if (x.ok && x.role==="owner" && !x.must_change) onOk({ id, pin }); else setErr(whyText(x.ok?{ why:"must_change" }:x)); };
+  return <>
+    {owners.length>1 && <div style={{ display:"flex",gap:6,justifyContent:"center",marginBottom:12,flexWrap:"wrap" }}>{owners.map(o => <button key={o.id} onClick={()=>{setId(o.id);setErr("");}} style={{ padding:"8px 14px",borderRadius:20,border:"none",background:id===o.id?"#f4d03f":"rgba(255,255,255,0.12)",color:id===o.id?"#1a1a2e":"#fff",fontWeight:700,cursor:"pointer" }}>{o.name}</button>)}</div>}
+    <PinPad title="🔑 ຈັດການຜູ້ໃຊ້" sub={`ໃສ່ PIN ຂອງ ${owners.find(o=>o.id===id)?.name}`} error={err} busy={busy} onDone={go} />
+  </>;
+}
 
 export default function App() {
   // Restore the saved login session so a refresh / accidental reload does NOT
   // log the user out. Stays logged in until they explicitly tap the 🔓 logout.
-  const savedRole = stor.get("session", null);
-  const [role,setRole]=useState(savedRole && ROLES[savedRole] ? savedRole : null);
-  const [pin,setPin]=useState("");
-  const [pinErr,setPinErr]=useState("");
+  // A plain role name is a login from before personal PINs; it keeps working until
+  // the owner switches every device over.
+  const [session,setSession]=useState(()=>{ const x=stor.get("session",null); return typeof x==="string"&&ROLES[x]?{role:x,legacy:true}:x&&ROLES[x.role]&&x.id?x:null; });
+  const role=session?.role||null;
+  const who=session?.name||ROLES[role]?.label||"—";       // saved on bills and shifts
+  const byWho=session?.name?` · ໂດຍ ${session.name}`:"";   // added to cancel and closing notes
+  const [loginInfo,setLoginInfo]=useState(()=>stor.get("loginInfo",null));
+  const [switching,setSwitching]=useState(false);
+  const [askOwner,setAskOwner]=useState(false);
+  const refreshLogin=useCallback(async()=>{
+    const x=await posRpc("pos_login_info"); if(!Array.isArray(x.people)) return;
+    setLoginInfo(x); stor.set("loginInfo",x);
+    const pins=stor.get("offlinePins",{}), keep=Object.fromEntries(Object.entries(pins).filter(([id])=>x.people.some(p=>p.id===id&&p.ready)));
+    if(Object.keys(keep).length!==Object.keys(pins).length) stor.set("offlinePins",keep);
+  },[]);
+  useEffect(()=>{ refreshLogin(); const id=setInterval(refreshLogin,5*60*1000);
+    const f=()=>{ if(document.visibilityState==="visible") refreshLogin(); }; document.addEventListener("visibilitychange",f);
+    return ()=>{ clearInterval(id); document.removeEventListener("visibilitychange",f); }; },[refreshLogin]);
   const [view,setView]=useState("pos");
   // Managers can enter expenses but money figures stay hidden until they unlock
   // with the owner PIN. Display-only — nothing about the underlying records changes.
@@ -4922,13 +5186,10 @@ export default function App() {
   const moneyMasked = role!=="owner" && numLock;
   const toggleNumbers=()=>{
     if(!numLock){ setNumLock(true); return; }              // re-hide needs no PIN
-    const pin=window.prompt("ໃສ່ລະຫັດເຈົ້າຂອງ ເພື່ອເບິ່ງຕົວເລກ\n\nEnter the owner PIN to show the amounts:");
-    if(pin===null) return;
-    if(pin===ROLES.owner.pin) setNumLock(false);
-    else window.alert("ລະຫັດບໍ່ຖືກຕ້ອງ / Wrong PIN");
+    setAskOwner(true);
   };
   // Re-hide whenever the user signs out, so the next person starts locked.
-  useEffect(()=>{ setNumLock(true); },[role]);
+  useEffect(()=>{ setNumLock(true); },[role,session?.id]);
   const [menu,setMenu]=useState(()=>stor.get("menu",INITIAL_MENU));
   const [categories,setCategories]=useState(()=>stor.get("categories",INITIAL_CATEGORIES));
   const [addons,setAddons]=useState(()=>stor.get("addons",DEFAULT_ADDONS));
@@ -5053,7 +5314,7 @@ export default function App() {
   }, []); // run once on mount
 
   // Persist login session (null on logout) so reloads keep the user signed in.
-  useEffect(() => { stor.set("session", role); }, [role]);
+  useEffect(() => { stor.set("session", session?.legacy ? session.role : session); }, [session]);
 
   // Auto-dismiss the on-screen "new sale" alert after a few seconds.
   useEffect(() => { if (!saleAlert) return; const id = setTimeout(() => setSaleAlert(null), 7000); return () => clearTimeout(id); }, [saleAlert]);
@@ -5308,7 +5569,19 @@ export default function App() {
     };
   }, [role]);
 
-  const handlePin=(r)=>{ if(pin===ROLES[r].pin){setRole(r);setPin("");setPinErr("");}else setPinErr("PIN ບໍ່ຖືກຕ້ອງ"); };
+  // Old-style logins end once the owner switches over, and a person who was removed is
+  // signed out. Never in the middle of an order or a shift count.
+  const loginOver = !!session && !!loginInfo && (session.legacy ? loginInfo.enforce : !loginInfo.people.some(p=>p.id===session.id&&p.ready));
+  useEffect(()=>{ if(!loginOver) return;
+    const f=()=>{ if(!(stor.get("orderDraft",{cart:[]}).cart||[]).length && !shiftModal){ setSession(null); setView("pos"); } };
+    f(); const id=setInterval(f,5000); return ()=>clearInterval(id); },[loginOver,shiftModal]);
+  useEffect(()=>{ const p=session?.id&&loginInfo?.people?.find(x=>x.id===session.id); if(p&&(p.role!==session.role||p.name!==session.name)) setSession({ id:p.id,name:p.name,role:p.role }); },[loginInfo,session]);
+  const loggedIn=(x)=>{
+    // The list on this device may be older than this login; without the name in it,
+    // the check above would sign the person straight out again.
+    setLoginInfo(i=>i&&!i.people.some(p=>p.id===x.id&&p.ready)?{ ...i,people:[...i.people.filter(p=>p.id!==x.id),{ id:x.id,name:x.name,role:x.role,ready:true }] }:i);
+    setSession({ id:x.id,name:x.name,role:x.role }); setSwitching(false); if(!NAV.find(n=>n.id===view)?.roles.includes(x.role)) setView("pos"); };
+  const logout=()=>{ setSession(null); setSwitching(false); setView("pos"); };
   // Push to cloud and track failures in a pending list so the sync loop can retry
   // them (covers sales/shifts made while offline). Writes don't count toward egress.
   const markPending=(listKey,id,ok)=>{ const p=stor.get(listKey,[]); if(ok){stor.set(listKey,p.filter(x=>x!==id));} else if(!p.includes(id)){stor.set(listKey,[...p,id]);} };
@@ -5362,11 +5635,11 @@ export default function App() {
     sendSalePush({ ...saleNotice(o), fromDeviceId:getDeviceId() });
   };
   const updateSale=(o)=>{ const u=sales.map(s=>s.id===o.id?o:s);setSales(u);stor.set("sales",u);pushOrder(o); };
-  const openShift=({cash,notes})=>{ const s={id:genId(),openedAt:new Date().toISOString(),openingCash:cash,cashier:ROLES[role].label,notes};const u=[...shifts,s];setShifts(u);stor.set("shifts",u);pushShift(s);setShiftModal(null); };
+  const openShift=({cash,notes})=>{ const s={id:genId(),openedAt:new Date().toISOString(),openingCash:cash,cashier:who,notes};const u=[...shifts,s];setShifts(u);stor.set("shifts",u);pushShift(s);setShiftModal(null); };
   const closeShift=({cash,notes,expected,take,targetId})=>{ const tid=targetId||currentShift.id;
     // Money taken out at closing is a till movement, never a cost.
-    if(take>0){ const now=new Date().toISOString(); addExpense({ id:genId(), name:"ເອົາອອກຕອນປິດກະ", nameLao:moveInfo("drop").en, type:moveInfo("drop").type, category:"cash_drop", amount:take, month:now.slice(0,7), date:now.slice(0,10), supplier:ROLES[role].label, paidFrom:"till", createdAt:now, deleted:false, shiftId:tid }); }
-    const u=shifts.map(s=>s.id===tid?{...s,closedAt:new Date().toISOString(),closingCash:cash,expectedCash:expected,variance:cash-expected,notes:(s.notes?s.notes+" | ":"")+(notes||"")}:s);setShifts(u);stor.set("shifts",u);pushShift(u.find(s=>s.id===tid));setShiftModal(null); };
+    if(take>0){ const now=new Date().toISOString(); addExpense({ id:genId(), name:"ເອົາອອກຕອນປິດກະ", nameLao:moveInfo("drop").en, type:moveInfo("drop").type, category:"cash_drop", amount:take, month:now.slice(0,7), date:now.slice(0,10), supplier:who, paidFrom:"till", createdAt:now, deleted:false, shiftId:tid }); }
+    const u=shifts.map(s=>s.id===tid?{...s,closedAt:new Date().toISOString(),closingCash:cash,expectedCash:expected,variance:cash-expected,notes:(s.notes?s.notes+" | ":"")+(notes||"")+byWho}:s);setShifts(u);stor.set("shifts",u);pushShift(u.find(s=>s.id===tid));setShiftModal(null); };
 
   const resetTestData=async()=>{
     const c1=window.prompt("⚠️ ນີ້ຈະລຶບ Sales, Shifts, ແລະ Expenses ທັງໝົດ (ທັງໃນເຄື່ອງ ແລະ ໃນ Cloud).\nMenu, settings, QR ຈະຍັງຄົງຢູ່.\n\nພິມ RESET ເພື່ອຢືນຢັນ:");
@@ -5393,28 +5666,11 @@ export default function App() {
 
   const allowed=NAV.filter(n=>n.roles.includes(role||"cashier"));
 
-  if(!role) return (
-    <div style={{ width:"100%",minHeight:"100vh",background:"#1a1a2e",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"'Noto Sans Lao',sans-serif" }}>
-      <div style={{ textAlign:"center",marginBottom:36 }}>
-        <div style={{ fontSize:60,marginBottom:10 }}>🥐</div>
-        <div style={{ fontSize:30,fontWeight:700,color:"#f4d03f",letterSpacing:2 }}>PAN PAN BAKE</div>
-        <div style={{ fontSize:15,color:"#fde68a",marginTop:4 }}>ຮ້ານ ແປນ ແປນ ເບກ</div>
-      </div>
-      <div style={{ background:"rgba(255,255,255,0.07)",borderRadius:16,padding:"28px 36px",width:320 }}>
-        <div style={{ fontSize:15,color:"#e5e7eb",fontWeight:600,textAlign:"center",marginBottom:16 }}>ເຂົ້າສູ່ລະບົບ / Login</div>
-        <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" placeholder="ໃສ່ PIN" value={pin} onChange={e=>{setPin(e.target.value);setPinErr("");}}
-          style={{ width:"100%",padding:"12px 14px",borderRadius:10,border:"1px solid rgba(255,255,255,0.2)",background:"rgba(255,255,255,0.1)",color:"#fff",fontSize:20,textAlign:"center",letterSpacing:8,outline:"none",marginBottom:12,boxSizing:"border-box" }} />
-        {pinErr&&<div style={{ color:"#f87171",fontSize:13,textAlign:"center",marginBottom:10 }}>{pinErr}</div>}
-        <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
-          {Object.entries(ROLES).map(([r,info])=>(
-            <button key={r} onClick={()=>handlePin(r)} style={{ padding:12,background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer",fontSize:14,display:"flex",justifyContent:"space-between" }}>
-              <span>{info.label}</span><span style={{ opacity:0.7 }}>{info.en}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
+  if(!role) return <LoginPanel info={loginInfo} refresh={refreshLogin} onLogin={loggedIn} />;
+  const loginLayers=(<>
+    {switching&&<LoginPanel info={loginInfo} me={session} refresh={refreshLogin} onLogin={loggedIn} onCancel={()=>setSwitching(false)} onLogout={logout} />}
+    {askOwner&&<OwnerAsk owners={(loginInfo?.people||[]).filter(p=>p.role==="owner"&&p.ready)} title="ເບິ່ງຕົວເລກ" onOk={()=>{setNumLock(false);setAskOwner(false);}} onCancel={()=>setAskOwner(false)} />}
+  </>);
 
   // Helper: mode-toggle button — defined as a plain render expression, NOT a component
   // (inner component functions cause POSView to remount on every re-render, wiping cart state)
@@ -5445,16 +5701,16 @@ export default function App() {
           fontSize:15, fontWeight:700, cursor:"pointer", maxWidth:"92%", textAlign:"center",
         }}>🔔 ຂາຍໃໝ່ / New sale &nbsp;·&nbsp; {saleAlert.text}</div>
       )}
-      {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
-      {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+      {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+      {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
-      {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} />}
+      {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} byWho={byWho} />}
       {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
       {view==="accounting"&&<AccountingView sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
-      {view==="admin"&&<AdminView menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
+      {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
     </div>
   );
 
@@ -5464,28 +5720,27 @@ export default function App() {
       <div style={{ position:"fixed",top:0,left:0,right:0,height:"calc(44px + env(safe-area-inset-top, 0px))",background:"#1a1a2e",display:"flex",alignItems:"flex-end",justifyContent:"space-between",padding:"0 12px",paddingTop:"env(safe-area-inset-top, 0px)",paddingBottom:8,zIndex:200,borderBottom:"1px solid rgba(255,255,255,0.06)",flexShrink:0,boxSizing:"border-box" }}>
         <div style={{ display:"flex",alignItems:"center",gap:8 }}>
           <span style={{ fontSize:18 }}>🥐</span>
-          <span style={{ fontSize:11,color:"#9ca3af" }}>{ROLES[role].label}</span>
+          <button onClick={()=>setSwitching(true)} aria-label="switch person" style={{ fontSize:13,fontWeight:700,color:"#fde68a",background:"rgba(255,255,255,0.1)",border:"none",borderRadius:8,padding:"4px 10px",cursor:"pointer",fontFamily:"inherit",maxWidth:130,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>👤 {who}</button>
         </div>
         <div style={{ display:"flex",alignItems:"center",gap:5 }}>
           {modeBtn("phone","📱","Phone",true)}
           {modeBtn("tablet","📲","Tablet",true)}
           {modeBtn("desktop","💻","Desktop",true)}
-          <button onClick={()=>{setRole(null);setView("pos");}} style={{ width:26,height:26,minWidth:26,borderRadius:6,border:"none",background:"rgba(255,255,255,0.1)",color:"#9ca3af",cursor:"pointer",fontSize:13,padding:0,boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center" }}>🔓</button>
         </div>
       </div>
       <div className={`view-content layout-${mode}`} style={{ flex:1,minWidth:0,overflowY:"auto",overflowX:"hidden",paddingTop:"calc(44px + env(safe-area-inset-top, 0px))",paddingBottom:"calc(64px + env(safe-area-inset-bottom, 0px))" }}>
         <UpdateBanner />
         <OfflineBanner />
-        {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={ROLES[role].label} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
-        {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={ROLES[role].label} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+        {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+        {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
-        {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} />}
+        {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} byWho={byWho} />}
         {view==="staff"&&<StaffView staff={staff} attendance={attendance} staffCfg={staffCfg} expenses={expenses} role={role} onSaveStaff={saveStaffMember} onDeleteStaff={deleteStaffMember} onSetAttendance={setAttendanceEntry} onSaveCfg={saveStaffCfg} onPostWages={postWages} />}
       {view==="production"&&<ProductionView menu={menu} categories={categories} sales={sales} production={production} onSave={saveProduction} />}
       {view==="recipe"&&<RecipeView recipes={recipes} menu={menu} costCfg={costCfg} onSaveRecipe={saveRecipe} onDeleteRecipe={deleteRecipe} onSaveCfg={saveCostCfg} />}
       {view==="accounting"&&<AccountingView sales={sales} expenses={expenses} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} onAddExpense={addExpense} onDeleteExpense={deleteExpense} />}
-        {view==="admin"&&<AdminView menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
+        {view==="admin"&&<AdminView people={{ staff, info:loginInfo, refresh:refreshLogin, me:session, onOpenLogin:()=>setSwitching(true) }} menu={menu} setMenu={setMenuSync} categories={categories} setCategories={setCategoriesSync} addons={addons} setAddons={setAddonsSync} qrImage={qrImage} setQrImage={setQrImage} shopInfo={shopInfo} setShopInfo={setShopInfoSync} role={role} onResetTestData={resetTestData} onPushAll={pushAllSettings} feeCfg={feeCfg} onSaveFeeCfg={saveFeeCfg} />}
       </div>
       <div style={{ position:"fixed",bottom:0,left:0,right:0,height:"calc(64px + env(safe-area-inset-bottom, 0px))",background:"#1a1a2e",display:"flex",alignItems:"flex-start",paddingBottom:"env(safe-area-inset-bottom, 0px)",zIndex:200,borderTop:"1px solid rgba(255,255,255,0.08)",boxSizing:"border-box" }}>
         {allowed.map(n=>(
@@ -5504,6 +5759,7 @@ export default function App() {
           </button>
         ))}
       </div>
+      {loginLayers}
       {shiftModal&&<ShiftModal lastClosed={lastClosed} type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
     </div>
   );
@@ -5513,6 +5769,7 @@ export default function App() {
     <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif",overflow:"hidden" }}>
       <div style={{ width:70,minWidth:70,maxWidth:70,background:"#1a1a2e",display:"flex",flexDirection:"column",alignItems:"center",padding:"14px 0",gap:3,flexShrink:0,overflow:"hidden" }}>
         <div style={{ fontSize:26,marginBottom:14,lineHeight:1 }}>🥐</div>
+        <div className="ppb-side" style={{ flex:"1 1 0",minHeight:0,overflowY:"auto",display:"flex",flexDirection:"column",alignItems:"center",gap:3,width:"100%",scrollbarWidth:"none" }}>
         {allowed.map(n=>(
           <button key={n.id} onClick={()=>setView(n.id)} style={{
             width:54,height:54,minWidth:54,maxWidth:54,
@@ -5528,18 +5785,18 @@ export default function App() {
             {n.id==="pos"&&parkedOrders.length>0&&<span style={{ position:"absolute",top:4,right:6,minWidth:16,height:16,borderRadius:8,background:"#ea580c",color:"#fff",fontSize:9,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px" }}>{parkedOrders.length}</span>}
           </button>
         ))}
-        <div style={{ flex:1 }} />
-        <div style={{ display:"flex",flexDirection:"column",gap:4,marginBottom:8 }}>
+        </div>
+        <div style={{ display:"flex",flexDirection:"column",gap:4,margin:"6px 0 8px",flexShrink:0 }}>
           {modeBtn("phone","📱","Phone",false)}
           {modeBtn("tablet","📲","Tablet",false)}
           {modeBtn("desktop","💻","Desktop",false)}
         </div>
         <div style={{ textAlign:"center",marginBottom:6 }}>
-          <div style={{ fontSize:9,color:"#4b5563",marginBottom:4 }}>{ROLES[role].label}</div>
-          <button onClick={()=>{setRole(null);setView("pos");}} style={{ width:38,height:38,minWidth:38,borderRadius:9,border:"none",background:"rgba(255,255,255,0.1)",color:"#6b7280",cursor:"pointer",fontSize:15,padding:0,boxSizing:"border-box",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto" }}>🔓</button>
+          <button onClick={()=>setSwitching(true)} aria-label="switch person" title="ປ່ຽນຄົນ" style={{ width:58,minHeight:52,borderRadius:10,border:"none",background:"rgba(255,255,255,0.1)",color:"#fde68a",cursor:"pointer",padding:"5px 2px",fontFamily:"inherit",overflow:"hidden" }}><div style={{ fontSize:17 }}>👤</div><div style={{ fontSize:11,fontWeight:700,lineHeight:1.25,overflowWrap:"anywhere" }}>{who}</div></button>
         </div>
       </div>
       {viewContent}
+      {loginLayers}
       {shiftModal&&<ShiftModal lastClosed={lastClosed} type={typeof shiftModal==="string"?shiftModal:shiftModal.type} currentShift={typeof shiftModal==="object"&&shiftModal.targetId?shifts.find(x=>x.id===shiftModal.targetId):currentShift} sales={sales} expenses={expenses} onSubmit={shiftModal==="open"?openShift:(d)=>closeShift({...d,targetId:typeof shiftModal==="object"?shiftModal.targetId:undefined})} onCancel={()=>setShiftModal(null)} />}
     </div>
   );
