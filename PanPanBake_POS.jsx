@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-6";
+const BUILD_VERSION = "2027.01.02-7";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -2821,10 +2821,10 @@ function ProductionView({ menu, categories, sales, production, onSave }) {
         <input type="date" value={date} max={today} onChange={e=>{ setDate(e.target.value); setDraft({}); }} style={{ padding:"8px 10px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:14 }} />
         <button onClick={()=>{ setDate(today); setDraft({}); }} style={{ padding:"8px 12px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", background:"var(--card,#fff)", cursor:"pointer", fontSize:12, fontWeight:600 }}>ມື້ນີ້ / Today</button>
         <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="🔍 ຫາເມນູອື່ນ / find another item" style={{ flex:"1 1 200px", padding:"8px 10px", borderRadius:"calc(8px * var(--r,1))", border:"1px solid var(--line,#e5e7eb)", fontSize:13 }} />
-        <div style={{ display:"flex", gap:6, flexWrap:"wrap", flexBasis:"100%" }}>
+        <div data-cats="prod" style={{ display:"flex", gap:8, flexWrap:"wrap", flexBasis:"100%" }}>
           {[...categories.filter(c=>menu.some(m=>m.cat===c.id)), {id:"all",label:"ທັງໝົດ / All"}].map(c=>(
             <button key={c.id} onClick={()=>pickCat(c.id)} style={{
-              padding:"6px 12px", borderRadius:"calc(20px * var(--r,1))", cursor:"pointer", fontSize:12, fontWeight:cat===c.id?700:500,
+              minHeight:48, padding:"8px 18px", borderRadius:"calc(24px * var(--r,1))", cursor:"pointer", fontSize:15, fontWeight:cat===c.id?700:600, fontFamily:"inherit",
               border:"none", background:cat===c.id?"var(--bar,#1a1a2e)":"var(--soft,#f3f4f6)", color:cat===c.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)"
             }}>{c.label}</button>
           ))}
@@ -4009,6 +4009,7 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
   const [tab,setTab]=useState("menu");
   const [editItem,setEditItem]=useState(null);
   const [filterCat,setFilterCat]=useState("all");
+  const [find,setFind]=useState("");
   const [form,setForm]=useState({name:"",nameLao:"",price:"",cat:categories[0]?.id||"bakery",emoji:"🍞",popular:false,image:""});
   const [showAdd,setShowAdd]=useState(false);
   const [editCat,setEditCat]=useState(null);
@@ -4099,8 +4100,12 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
     setFees(clean); onSaveFeeCfg(clean); alert("ບັນທຶກຄ່າຄອມສຳເລັດ ✓");
   };
 
-  const filtered=filterCat==="all"?menu:filterCat==="__hidden__"?menu.filter(m=>m.hidden):menu.filter(m=>m.cat===filterCat);
-  const hiddenCount=menu.filter(m=>m.hidden).length;
+  // Every word must appear, in any order, in the English or Lao name; a number of
+  // three digits or more also finds prices. The category buttons count what was found.
+  const words=plainText(find).split(" ").filter(Boolean);
+  const found=!words.length?menu:menu.filter(m=>{ const t=plainText(`${m.name||""} ${m.nameLao||""}`); return words.every(w=>{ const n=w.replace(/,/g,""); return t.includes(w)||(/^\d{3,}$/.test(n)&&String(m.price).startsWith(n)); }); });
+  const filtered=filterCat==="all"?found:filterCat==="__hidden__"?found.filter(m=>m.hidden):found.filter(m=>m.cat===filterCat);
+  const hiddenCount=found.filter(m=>m.hidden).length;
   const toggleHidden=(id)=>saveMenu(menu.map(m=>m.id===id?{...m,hidden:!m.hidden}:m));
   const inpStyle={width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box"};
 
@@ -4154,14 +4159,20 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
               </div>
             </div>
           )}
-          <div style={{ display:"flex",gap:6,marginBottom:12,flexWrap:"wrap" }}>
-            <button onClick={()=>setFilterCat("all")} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat==="all"?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat==="all"?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>ທັງໝົດ ({menu.length})</button>
-            {categories.map(c=>(
-              <button key={c.id} onClick={()=>setFilterCat(c.id)} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat===c.id?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat===c.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>{c.label} ({menu.filter(m=>m.cat===c.id).length})</button>
+          <div style={{ display:"flex",gap:8,marginBottom:12 }}>
+            {/* A new search looks through the whole menu, whichever category was open. */}
+            <input type="search" aria-label="search menu" value={find} onChange={e=>{ setFind(e.target.value); setFilterCat("all"); }} placeholder="🔍 ຄົ້ນຫາເມນູ: ຊື່ລາວ, ອັງກິດ ຫຼື ລາຄາ" autoComplete="off" style={{ flex:1,minWidth:0,minHeight:48,padding:"8px 14px",borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",fontSize:16,boxSizing:"border-box",fontFamily:"inherit" }} />
+            {find&&<button onClick={()=>{ setFind(""); setFilterCat("all"); }} style={{ minHeight:48,padding:"0 16px",borderRadius:"calc(10px * var(--r,1))",border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",fontSize:14,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit" }}>✕ ລ້າງ</button>}
+          </div>
+          <div data-cats="menu" style={{ display:"flex",gap:6,marginBottom:12,flexWrap:"wrap" }}>
+            <button onClick={()=>setFilterCat("all")} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat==="all"?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat==="all"?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>ທັງໝົດ ({found.length})</button>
+            {categories.filter(c=>!words.length||found.some(m=>m.cat===c.id)).map(c=>(
+              <button key={c.id} onClick={()=>setFilterCat(c.id)} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat===c.id?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat===c.id?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>{c.label} ({found.filter(m=>m.cat===c.id).length})</button>
             ))}
             {hiddenCount>0&&<button onClick={()=>setFilterCat("__hidden__")} style={{ padding:"6px 12px",borderRadius:"calc(20px * var(--r,1))",border:"none",cursor:"pointer",background:filterCat==="__hidden__"?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:filterCat==="__hidden__"?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontSize:13 }}>⏸️ ພັກຂາຍ ({hiddenCount})</button>}
           </div>
           <div style={{ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",overflow:"hidden" }}>
+            {filtered.length===0&&<div style={{ padding:"28px 14px",textAlign:"center",fontSize:14,color:"var(--mute,#6b7280)" }}>{words.length?`ບໍ່ພົບເມນູ “${find.trim()}”`:"ຍັງບໍ່ມີເມນູໃນໝວດນີ້"}</div>}
             {filtered.map((item,idx)=>(
               editItem?.id===item.id?(
                 <div key={item.id} style={{ padding:"12px 14px",background:"#f0f9ff",borderBottom:"1px solid var(--line,#e5e7eb)" }}>
@@ -4192,9 +4203,9 @@ function AdminView({ menu, setMenu, categories, setCategories, addons, setAddons
                   </div>
                 </div>
               ):(
-                <div key={item.id} style={{ opacity:item.hidden?0.55:1,display:"flex",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid var(--soft,#f3f4f6)":"none" }}>
+                <div key={item.id} style={{ opacity:item.hidden?0.55:1,display:"flex",flexWrap:"wrap",alignItems:"center",gap:10,padding:"9px 14px",borderBottom:idx<filtered.length-1?"1px solid var(--soft,#f3f4f6)":"none" }}>
                   {item.image?<img src={item.image} alt={item.name} style={{ width:38,height:38,borderRadius:"calc(7px * var(--r,1))",objectFit:"cover" }} />:<span style={{ fontSize:20,width:38,textAlign:"center" }}>{item.emoji}</span>}
-                  <div style={{ flex:1 }}>
+                  <div style={{ flex:"1 1 200px",minWidth:0 }}>
                     <div style={{ fontSize:13,fontWeight:600 }}>{item.name}{item.popular&&<span style={{ marginLeft:5,fontSize:9,background:"#fef3c7",color:"var(--amber,#d97706)",padding:"1px 5px",borderRadius:3 }}>🔥</span>}{ADDON_CATEGORIES.includes(item.cat)&&<span style={{ marginLeft:4,fontSize:9,background:"var(--price-soft,#ede9fe)",color:"var(--price,#7c3aed)",padding:"1px 5px",borderRadius:3 }}>✨</span>}</div>
                     <div style={{ fontSize:11,color:"var(--mute,#6b7280)" }}>{item.nameLao}</div>
                   </div>
