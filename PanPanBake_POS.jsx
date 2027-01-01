@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2026.11.30-1";
+const BUILD_VERSION = "2027.01.01-1";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -358,6 +358,15 @@ const PAYMENTS = [
   { id:"foc",       icon:"🎁", lao:"FOC",   full:"FOC",       en:"FOC",       tint:"#16a34a", bg:"#dcfce7", free:true },
 ];
 const payInfo = (id) => PAYMENTS.find(p => p.id === id) || PAYMENTS[0];
+// Checkout shows the methods in order of use: most bills are transfers.
+const PAY_ORDER = ["transfer", "cash", "qr", "foodpanda", "eget", "foc"];
+// What checkout starts on until the cashier picks a method. App menus carry app
+// prices, so an order rung up from one defaults to that app, not to a transfer.
+const APP_PAY = { food_panda:"foodpanda", drink_foodpanda:"foodpanda", eget:"eget", drink_eget:"eget" };
+const suggestPay = (cart) => cart.map(i => APP_PAY[i.cat]).find(Boolean) || "transfer";
+// One-tap cash amounts: the next round sums a customer is likely to hand over.
+const cashChoices = (total) => total <= 0 ? [] :
+  [...new Set([50000, 100000, 200000].map(n => Math.ceil(total / n) * n))].filter(v => v > total);
 const BANKS = ["BCEL", "LDB"];
 
 // Commission each platform keeps, in %. Owner-editable in Admin and cloud-synced
@@ -1044,7 +1053,8 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
 
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.65)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:999 }}>
-      <div style={{ background:"#fff",borderRadius:12,maxWidth:360,width:"90%",fontFamily:"monospace",maxHeight:"92vh",overflowY:"auto" }}>
+      <div style={{ background:"#fff",borderRadius:12,maxWidth:360,width:"90%",fontFamily:"monospace",maxHeight:"92vh",display:"flex",flexDirection:"column",overflow:"hidden" }}>
+       <div style={{ flex:1,minHeight:0,overflowY:"auto" }}>
         <div style={{ background:"#1a1a2e",color:"#f4d03f",padding:"18px 24px 14px",borderRadius:"12px 12px 0 0",textAlign:"center" }}>
           {shopInfo.logo && <img src={shopInfo.logo} alt="logo" style={{ maxWidth:90,maxHeight:64,objectFit:"contain",marginBottom:8 }} />}
           <div style={{ fontSize:20,fontWeight:700,letterSpacing:2 }}>{shopInfo.name.toUpperCase()}</div>
@@ -1102,9 +1112,11 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
           <div style={{ fontSize:12,fontWeight:700,color:"#374151",marginBottom:5 }}>📝 ໝາຍເຫດ / Remark <span style={{ fontWeight:400,color:"#9ca3af" }}>(ຊື່ລູກຄ້າ, ເບີໂທ, ທີ່ຢູ່)</span></div>
           <textarea value={remark} onChange={e=>setRemark(e.target.value)} rows={3} placeholder={"ຊື່ລູກຄ້າ / Name\nເບີໂທ / Phone\nທີ່ຢູ່ / Address"} style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #d1d5db",fontSize:13,boxSizing:"border-box",resize:"vertical",fontFamily:"'Noto Sans Lao',sans-serif" }} />
         </div>
-        <div style={{ display:"flex",gap:8,padding:"6px 16px 16px",background:"#f9f6f0",borderRadius:"0 0 12px 12px" }}>
-          <button onClick={doPrint} style={{ flex:1,padding:10,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ</button>
-          <button onClick={onClose} style={{ flex:1,padding:10,background:"#e5e7eb",color:"#374151",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>✕ ປິດ</button>
+       </div>
+        {/* Outside the scrolling part, so a long bill never pushes them off the screen. */}
+        <div style={{ display:"flex",gap:8,padding:"10px 16px 14px",background:"#f9f6f0",borderTop:"1px solid #e5e7eb",flexShrink:0 }}>
+          <button onClick={doPrint} style={{ flex:1,minHeight:48,padding:10,background:"#1a1a2e",color:"#f4d03f",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>🖨️ ພິມ</button>
+          <button onClick={onClose} style={{ flex:1,minHeight:48,padding:10,background:"#e5e7eb",color:"#374151",border:"none",borderRadius:8,fontWeight:600,cursor:"pointer",fontSize:14 }}>✕ ປິດ</button>
         </div>
       </div>
     </div>
@@ -1287,7 +1299,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const [cart, setCart] = useState(draft.cart || []);
   const [group, setGroup] = useState("all"); // second-row chip inside a grouped category
   const [search, setSearch] = useState("");
-  const [payment, setPayment] = useState("cash");
+  const [payPick, setPayment] = useState(null);  // null until the cashier picks one
+  const payment = payPick || suggestPay(cart);
   const [bank, setBank] = useState(BANKS[0]);   // which account a transfer landed in
   const [received, setReceived] = useState("");
   const [discount, setDiscount] = useState(draft.discount || 0);
@@ -1296,6 +1309,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const [showCheckout, setShowCheckout] = useState(false);
   const [showQR, setShowQR] = useState(false);
   const [focReason, setFocReason] = useState("");
+  const [showExtras, setShowExtras] = useState(false); // discount + note fields in checkout
   const [addonItem, setAddonItem] = useState(null);
   const [customItem, setCustomItem] = useState(null); // "new", or the cart line being edited
   const [parkedId, setParkedId] = useState(draft.parkedId || null); // resumed parked order id
@@ -1395,8 +1409,27 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const clearCart = () => {
     setCart([]); setDiscount(0); setReceived(""); setNote(""); setFocReason("");
     setShowCheckout(false); setShowQR(false); setParkedId(null); setParkedName("");
-    setPayment("cash"); setBank(BANKS[0]);
+    setPayment(null); setBank(BANKS[0]); setShowExtras(false); setShowCartMobile(false);
   };
+
+  // Clearing is one tap beside "park", so offer the order back for a few seconds.
+  const [undo, setUndo] = useState(null);
+  const clearWithUndo = () => {
+    setUndo({ cart, discount, note, parkedId, parkedName });
+    clearCart();
+  };
+  const undoClear = () => {
+    const parkedStill = parkedOrders.some(p => p.id === undo.parkedId);
+    setCart(undo.cart); setDiscount(undo.discount); setNote(undo.note);
+    setParkedId(parkedStill ? undo.parkedId : null); setParkedName(parkedStill ? undo.parkedName : "");
+    setUndo(null);
+  };
+  useEffect(() => {
+    if (!undo) return;
+    if (cart.length > 0) { setUndo(null); return; }   // a new order has started
+    const t = setTimeout(() => setUndo(null), 8000);
+    return () => clearTimeout(t);
+  }, [undo, cart]);
 
   // The payment chooser and the extra field each method needs are identical in the
   // desktop panel and the mobile sheet. They are plain functions called inline —
@@ -1404,7 +1437,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   // inputs inside never lose focus mid-typing.
   const payPicker = () => (
     <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:10 }}>
-      {PAYMENTS.map(o => (
+      {PAY_ORDER.map(payInfo).map(o => (
         <button key={o.id} onClick={()=>setPayment(o.id)} style={{
           padding:"8px 4px",borderRadius:8,border:payment===o.id?"2px solid #1a1a2e":"1px solid #e5e7eb",
           background:payment===o.id?"#1a1a2e":"#fff",color:payment===o.id?"#f4d03f":"#374151",
@@ -1420,7 +1453,18 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ຮັບເງິນ (₭)</div>
         <input type="number" placeholder="ໃສ່ຈຳນວນ" value={received} onChange={e=>setReceived(e.target.value)}
           style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" }} />
-        {received && <div style={{ fontSize:13,marginTop:4,color:"#16a34a",fontWeight:600 }}>ທອນ: {formatKip(Math.max(0,change))}</div>}
+        <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(70px,1fr))",gap:6,marginTop:6 }}>
+          {[["ພໍດີ", total], ...cashChoices(total).map(v => [v.toLocaleString("en-US"), v])].map(([label,v]) => {
+            const on = received !== "" && Number(received) === v;
+            return (
+              <button key={label} onClick={()=>setReceived(String(v))} style={{
+                minHeight:44,padding:"4px 2px",borderRadius:8,border:on?"2px solid #1a1a2e":"1px solid #d1d5db",
+                background:on?"#1a1a2e":"#fff",color:on?"#f4d03f":"#1a1a2e",fontWeight:700,fontSize:13,cursor:"pointer",fontFamily:"inherit"
+              }}>{label}</button>
+            );
+          })}
+        </div>
+        {received && <div style={{ fontSize:15,marginTop:6,color:"#15803d",fontWeight:700 }}>ທອນ: {formatKip(Math.max(0,change))}</div>}
       </div>
     )}
     {pay.bank && (
@@ -1453,6 +1497,81 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         🎁 <b>FOC</b> — ບັນທຶກເປັນ 0 ₭<br/>
         <input value={focReason} onChange={e=>setFocReason(e.target.value)} placeholder="ເຫດຜົນ (ບໍ່ບັງຄັບ)"
           style={{ width:"100%",padding:"6px 8px",marginTop:6,borderRadius:6,border:"1px solid #86efac",fontSize:12,boxSizing:"border-box" }} />
+      </div>
+    )}
+  </>);
+
+  // Cart lines, the totals row and the checkout form are the same in the sidebar and
+  // the phone sheet. Like payPicker, plain functions called inline, NOT components.
+  const qtyBtn = { width:44,height:44,minWidth:44,borderRadius:"50%",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,lineHeight:1 };
+  const cartLines = () => cart.length===0
+    ? <div style={{ textAlign:"center",padding:40,color:"#6b7280" }}><div style={{ fontSize:40 }}>🧺</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີລາຍການ</div></div>
+    : cart.map(item => {
+      const key = cartKey(item);
+      const lp = itemPrice(item);
+      return (
+        <div key={key} style={{ padding:"6px 0",borderBottom:"1px solid #f3f4f6" }}>
+          <div style={{ display:"flex",justifyContent:"space-between",gap:8 }}>
+            <div {...editProps(item)} style={{ flex:1,minWidth:0,fontSize:14,fontWeight:600,lineHeight:1.35,overflowWrap:"anywhere",cursor:item.custom?"pointer":"default" }}>{item.emoji} {item.name}{item.custom && " ✏️"}</div>
+            <div style={{ fontSize:14,fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(lp*item.qty)}</div>
+          </div>
+          <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",gap:8 }}>
+            <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
+              {item.custom && item.nameLao && <div style={{ fontSize:12,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
+              <div style={{ fontSize:12,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
+              {item.sweetness && <div style={{ fontSize:12,color:"#15803d" }}>{sweetLabel(item.sweetness)}</div>}
+              {(item.addons || []).map(a => (
+                <div key={a.id} style={{ fontSize:12,color:"#7c3aed" }}>+ {a.nameLao} <span style={{ color:"#6b7280" }}>({formatKip(a.price)})</span></div>
+              ))}
+            </div>
+            <div style={{ display:"flex",alignItems:"center",gap:4 }}>
+              <button aria-label="ຫຼຸດ / less" onClick={()=>updateQty(key,-1)} style={{ ...qtyBtn,border:"1px solid #d1d5db",background:"#f9fafb",color:"#1a1a2e" }}>−</button>
+              <span style={{ fontSize:16,fontWeight:700,minWidth:26,textAlign:"center" }}>{item.qty}</span>
+              <button aria-label="ເພີ່ມ / more" onClick={()=>updateQty(key,1)} style={{ ...qtyBtn,border:"none",background:"#1a1a2e",color:"#f4d03f" }}>+</button>
+            </div>
+          </div>
+        </div>
+      );
+    });
+
+  const cashShort = payment==="cash" && (received==="" || Number(received)<total);
+  const extrasOpen = showExtras || discount > 0 || note !== "";
+  const cartFooter = () => (<>
+    {cart.length>0 && !showCheckout && (
+      <div style={{ padding:"10px 14px",borderTop:"1px solid #f3f4f6" }}>
+        <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
+          <span style={{ color:"#6b7280",fontSize:14 }}>ລວມ</span>
+          <span style={{ fontWeight:700,fontSize:16 }}>{formatKip(subtotal)}</span>
+        </div>
+        <button onClick={()=>setShowCheckout(true)} style={{ width:"100%",padding:13,background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer" }}>ຊຳລະ →</button>
+        <div style={{ display:"flex",gap:6,marginTop:6 }}>
+          <button onClick={()=>setShowParkModal(true)} style={{ flex:1,padding:8,background:"#ea580c",color:"#fff",border:"none",borderRadius:8,fontWeight:600,fontSize:12,cursor:"pointer" }}>📋 ພັກໄວ້</button>
+          <button onClick={clearWithUndo} style={{ flex:1,padding:8,background:"transparent",color:"#dc2626",border:"1px solid #fee2e2",borderRadius:8,fontSize:12,cursor:"pointer" }}>✕ ລ້າງ</button>
+        </div>
+      </div>
+    )}
+    {showCheckout && (
+      <div style={{ padding:"12px 14px 8px",borderTop:"2px solid #1a1a2e",background:"#f9f6f0",overflowY:"auto",flexShrink:0,maxHeight:isMobile?"65vh":"72%" }}>
+        {payPicker()}
+        {payExtra()}
+        {extrasOpen ? (<>
+          <input type="number" placeholder="ສ່ວນຫຼຸດ (₭)" value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}
+            style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,marginBottom:6,boxSizing:"border-box" }} />
+          <input placeholder="ໝາຍເຫດ..." value={note} onChange={e=>setNote(e.target.value)}
+            style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,marginBottom:8,boxSizing:"border-box" }} />
+        </>) : (
+          <button onClick={()=>setShowExtras(true)} style={{ width:"100%",minHeight:44,padding:8,background:"transparent",color:"#374151",border:"1px dashed #9ca3af",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,fontFamily:"inherit" }}>＋ ສ່ວນຫຼຸດ / ໝາຍເຫດ</button>
+        )}
+        <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:18,marginBottom:8 }}>
+          <span>ທັງໝົດ</span>
+          <span style={{ color:pay.free?"#16a34a":"#7c3aed" }}>{pay.free?"FOC ★":formatKip(total)}</span>
+        </div>
+        {/* The button names the method: transfer is pre-selected, so a cash sale must be easy to spot. */}
+        <button onClick={checkout} disabled={cashShort}
+          style={{ width:"100%",padding:13,background:"#15803d",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort?0.5:1 }}>
+          {payment==="qr"?"📲 ສ້າງ QR":pay.free?"🎁 ຢືນຢັນ FOC":`✅ ຢືນຢັນ · ${pay.icon} ${pay.lao}${pay.bank?` ${bank}`:""}`}
+        </button>
+        <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",minHeight:40,padding:8,background:"transparent",color:"#4b5563",border:"none",fontSize:13,cursor:"pointer" }}>← ກັບໄປ</button>
       </div>
     )}
   </>);
@@ -1590,7 +1709,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         {parkedName && (
           <div style={{ padding:"8px 14px",background:"#fed7aa",fontSize:13,color:"#9a3412",fontWeight:600,display:"flex",justifyContent:"space-between",alignItems:"center" }}>
             <span>📋 ກຳລັງແກ້ໄຂ: <b>{parkedName}</b></span>
-            <button onClick={clearCart} style={{ padding:"4px 10px",background:"#fff",color:"#9a3412",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ຍົກເລີກ</button>
+            <button onClick={clearWithUndo} style={{ padding:"4px 10px",background:"#fff",color:"#9a3412",border:"none",borderRadius:6,cursor:"pointer",fontSize:11 }}>ຍົກເລີກ</button>
           </div>
         )}
         <div style={{ display:"flex",background:"#1a1a2e",padding:"0 8px 8px",gap:6,overflowX:"auto",flexShrink:0,flexWrap:"wrap",alignItems:"center" }}>
@@ -1659,76 +1778,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
           <div style={{ fontSize:16,fontWeight:700 }}>🛒 ລາຍການ</div>
           <div style={{ fontSize:12,color:"#9ca3af",marginTop:2 }}>{cart.reduce((s,c)=>s+c.qty,0)} ລາຍການ {parkedName && `· ${parkedName}`}</div>
         </div>
-        <div style={{ flex:1,overflowY:"auto",padding:"12px 14px" }}>
-          {cart.length===0
-            ? <div style={{ textAlign:"center",padding:40,color:"#9ca3af" }}><div style={{ fontSize:40 }}>🧺</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີລາຍການ</div></div>
-            : cart.map(item => {
-              const key = cartKey(item);
-              const lp = itemPrice(item);
-              return (
-                <div key={key} style={{ padding:"8px 0",borderBottom:"1px solid #f3f4f6" }}>
-                  <div style={{ display:"flex",alignItems:"center",gap:8 }}>
-                    <span style={{ fontSize:20 }}>{item.emoji}</span>
-                    <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
-                      <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}{item.custom && " ✏️"}</div>
-                      {item.custom && item.nameLao && <div style={{ fontSize:11,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
-                      <div style={{ fontSize:11,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
-                    </div>
-                    <div style={{ display:"flex",alignItems:"center",gap:5 }}>
-                      <button onClick={()=>updateQty(key,-1)} style={{ width:30,height:30,minWidth:30,borderRadius:"50%",border:"1px solid #e5e7eb",background:"#f9fafb",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,lineHeight:1 }}>−</button>
-                      <span style={{ fontSize:13,fontWeight:700,minWidth:18,textAlign:"center" }}>{item.qty}</span>
-                      <button onClick={()=>updateQty(key,1)} style={{ width:30,height:30,minWidth:30,borderRadius:"50%",border:"none",background:"#1a1a2e",color:"#f4d03f",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,lineHeight:1 }}>+</button>
-                    </div>
-                    <div style={{ fontSize:13,fontWeight:700,minWidth:65,textAlign:"right" }}>{formatKip(lp*item.qty)}</div>
-                  </div>
-                  {(item.sweetness || (item.addons || []).length > 0) && (
-                    <div style={{ paddingLeft:28,marginTop:2 }}>
-                      {item.sweetness && <div style={{ fontSize:11,color:"#16a34a" }}>{sweetLabel(item.sweetness)}</div>}
-                      {(item.addons || []).map(a => (
-                        <div key={a.id} style={{ fontSize:11,color:"#7c3aed" }}>+ {a.nameLao} <span style={{ color:"#9ca3af" }}>({formatKip(a.price)})</span></div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          }
-        </div>
-        {cart.length>0 && !showCheckout && (
-          <div style={{ padding:"10px 14px",borderTop:"1px solid #f3f4f6" }}>
-            <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
-              <span style={{ color:"#6b7280",fontSize:14 }}>ລວມ</span>
-              <span style={{ fontWeight:700,fontSize:16 }}>{formatKip(subtotal)}</span>
-            </div>
-            <button onClick={()=>setShowCheckout(true)} style={{ width:"100%",padding:13,background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer" }}>ຊຳລະ →</button>
-            <div style={{ display:"flex",gap:6,marginTop:6 }}>
-              <button onClick={()=>setShowParkModal(true)} style={{ flex:1,padding:8,background:"#ea580c",color:"#fff",border:"none",borderRadius:8,fontWeight:600,fontSize:12,cursor:"pointer" }}>📋 ພັກໄວ້</button>
-              <button onClick={clearCart} style={{ flex:1,padding:8,background:"transparent",color:"#dc2626",border:"1px solid #fee2e2",borderRadius:8,fontSize:12,cursor:"pointer" }}>✕ ລ້າງ</button>
-            </div>
-          </div>
-        )}
-        {showCheckout && (
-          <div style={{ padding:14,borderTop:"2px solid #1a1a2e",background:"#f9f6f0" }}>
-            <div style={{ marginBottom:10 }}>
-              <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ສ່ວນຫຼຸດ (₭)</div>
-              <input type="number" placeholder="0" value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}
-                style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" }} />
-            </div>
-            {payPicker()}
-            {payExtra()}
-            <input placeholder="ໝາຍເຫດ..." value={note} onChange={e=>setNote(e.target.value)}
-              style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:13,marginBottom:10,boxSizing:"border-box" }} />
-            <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:18,marginBottom:10 }}>
-              <span>ທັງໝົດ</span>
-              <span style={{ color:pay.free?"#16a34a":"#7c3aed" }}>{pay.free?"FOC ★":formatKip(total)}</span>
-            </div>
-            <button onClick={checkout} disabled={payment==="cash" && (!received||Number(received)<total)}
-              style={{ width:"100%",padding:13,background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",opacity:(payment==="cash"&&(!received||Number(received)<total))?0.5:1 }}>
-              {payment==="qr"?"📲 ສ້າງ QR":pay.free?"🎁 ຢືນຢັນ FOC":"✅ ຢືນຢັນ"}
-            </button>
-            <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",padding:8,background:"transparent",color:"#6b7280",border:"none",fontSize:13,cursor:"pointer",marginTop:6 }}>← ກັບໄປ</button>
-          </div>
-        )}
+        <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:"6px 14px" }}>{cartLines()}</div>
+        {cartFooter()}
       </div>
       )}
 
@@ -1743,76 +1794,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
               </div>
               <button onClick={()=>setShowCartMobile(false)} style={{ width:32,height:32,borderRadius:8,border:"none",background:"rgba(255,255,255,0.2)",color:"#fff",cursor:"pointer",fontSize:18 }}>✕</button>
             </div>
-            <div style={{ flex:1,overflowY:"auto",padding:"12px 14px" }}>
-              {cart.length===0
-                ? <div style={{ textAlign:"center",padding:40,color:"#9ca3af" }}><div style={{ fontSize:40 }}>🧺</div><div style={{ marginTop:8,fontSize:13 }}>ຍັງບໍ່ມີລາຍການ</div></div>
-                : cart.map(item => {
-                  const key = cartKey(item);
-                  const lp = itemPrice(item);
-                  return (
-                    <div key={key} style={{ padding:"8px 0",borderBottom:"1px solid #f3f4f6" }}>
-                      <div style={{ display:"flex",alignItems:"center",gap:8 }}>
-                        <span style={{ fontSize:20 }}>{item.emoji}</span>
-                        <div {...editProps(item)} style={{ flex:1,minWidth:0,cursor:item.custom?"pointer":"default" }}>
-                          <div style={{ fontSize:13,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap" }}>{item.name}{item.custom && " ✏️"}</div>
-                          {item.custom && item.nameLao && <div style={{ fontSize:11,color:"#6b7280",overflowWrap:"anywhere" }}>{item.nameLao}</div>}
-                          <div style={{ fontSize:11,color:"#7c3aed",fontWeight:600 }}>{formatKip(lp)}</div>
-                        </div>
-                        <div style={{ display:"flex",alignItems:"center",gap:5 }}>
-                          <button onClick={()=>updateQty(key,-1)} style={{ width:30,height:30,minWidth:30,borderRadius:"50%",border:"1px solid #e5e7eb",background:"#f9fafb",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,lineHeight:1 }}>−</button>
-                          <span style={{ fontSize:13,fontWeight:700,minWidth:18,textAlign:"center" }}>{item.qty}</span>
-                          <button onClick={()=>updateQty(key,1)} style={{ width:30,height:30,minWidth:30,borderRadius:"50%",border:"none",background:"#1a1a2e",color:"#f4d03f",cursor:"pointer",fontWeight:700,padding:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,lineHeight:1 }}>+</button>
-                        </div>
-                        <div style={{ fontSize:13,fontWeight:700,minWidth:65,textAlign:"right" }}>{formatKip(lp*item.qty)}</div>
-                      </div>
-                      {(item.sweetness || (item.addons || []).length > 0) && (
-                        <div style={{ paddingLeft:28,marginTop:2 }}>
-                          {item.sweetness && <div style={{ fontSize:11,color:"#16a34a" }}>{sweetLabel(item.sweetness)}</div>}
-                          {(item.addons || []).map(a => (
-                            <div key={a.id} style={{ fontSize:11,color:"#7c3aed" }}>+ {a.nameLao} <span style={{ color:"#9ca3af" }}>({formatKip(a.price)})</span></div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              }
-            </div>
-            {cart.length>0 && !showCheckout && (
-              <div style={{ padding:"10px 14px",borderTop:"1px solid #f3f4f6" }}>
-                <div style={{ display:"flex",justifyContent:"space-between",marginBottom:8 }}>
-                  <span style={{ color:"#6b7280",fontSize:14 }}>ລວມ</span>
-                  <span style={{ fontWeight:700,fontSize:16 }}>{formatKip(subtotal)}</span>
-                </div>
-                <button onClick={()=>{setShowCheckout(true); setShowCartMobile(false);}} style={{ width:"100%",padding:13,background:"#f4d03f",color:"#1a1a2e",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer" }}>ຊຳລະ →</button>
-                <div style={{ display:"flex",gap:6,marginTop:6 }}>
-                  <button onClick={()=>setShowParkModal(true)} style={{ flex:1,padding:8,background:"#ea580c",color:"#fff",border:"none",borderRadius:8,fontWeight:600,fontSize:12,cursor:"pointer" }}>📋 ພັກໄວ້</button>
-                  <button onClick={clearCart} style={{ flex:1,padding:8,background:"transparent",color:"#dc2626",border:"1px solid #fee2e2",borderRadius:8,fontSize:12,cursor:"pointer" }}>✕ ລ້າງ</button>
-                </div>
-              </div>
-            )}
-            {showCheckout && (
-              <div style={{ padding:14,borderTop:"2px solid #1a1a2e",background:"#f9f6f0" }}>
-                <div style={{ marginBottom:10 }}>
-                  <div style={{ fontSize:12,color:"#6b7280",marginBottom:4 }}>ສ່ວນຫຼຸດ (₭)</div>
-                  <input type="number" placeholder="0" value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}
-                    style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:14,boxSizing:"border-box" }} />
-                </div>
-                {payPicker()}
-                {payExtra()}
-                <input placeholder="ໝາຍເຫດ..." value={note} onChange={e=>setNote(e.target.value)}
-                  style={{ width:"100%",padding:"8px 10px",borderRadius:8,border:"1px solid #e5e7eb",fontSize:13,marginBottom:10,boxSizing:"border-box" }} />
-                <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:18,marginBottom:10 }}>
-                  <span>ທັງໝົດ</span>
-                  <span style={{ color:pay.free?"#16a34a":"#7c3aed" }}>{pay.free?"FOC ★":formatKip(total)}</span>
-                </div>
-                <button onClick={checkout} disabled={payment==="cash" && (!received||Number(received)<total)}
-                  style={{ width:"100%",padding:13,background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",opacity:(payment==="cash"&&(!received||Number(received)<total))?0.5:1 }}>
-                  {payment==="qr"?"📲 ສ້າງ QR":pay.free?"🎁 ຢືນຢັນ FOC":"✅ ຢືນຢັນ"}
-                </button>
-                <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",padding:8,background:"transparent",color:"#6b7280",border:"none",fontSize:13,cursor:"pointer",marginTop:6 }}>← ກັບໄປ</button>
-              </div>
-            )}
+            <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:"6px 14px" }}>{cartLines()}</div>
+            {cartFooter()}
           </div>
         </div>
       )}
@@ -1855,6 +1838,12 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         </div>
       )}
 
+      {undo && cart.length===0 && (
+        <div role="status" style={{ position:"fixed",left:"50%",transform:"translateX(-50%)",bottom:isMobile?"calc(76px + env(safe-area-inset-bottom, 0px))":20,zIndex:990,background:"#1a1a2e",color:"#fff",borderRadius:12,padding:"6px 6px 6px 16px",display:"flex",alignItems:"center",gap:14,boxShadow:"0 6px 20px rgba(0,0,0,0.3)",whiteSpace:"nowrap" }}>
+          <span style={{ fontSize:14 }}>ລ້າງລາຍການແລ້ວ</span>
+          <button onClick={undoClear} style={{ minHeight:44,padding:"0 16px",borderRadius:8,border:"none",background:"#f4d03f",color:"#1a1a2e",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>↩ ເອົາຄືນ</button>
+        </div>
+      )}
       {customItem && <CustomItemModal item={customItem==="new" ? null : customItem} onSave={saveCustom} onCancel={()=>setCustomItem(null)}
         onRemove={()=>{ setCart(prev=>prev.filter(c=>c.id!==customItem.id)); setCustomItem(null); }} />}
       {addonItem && <AddonModal item={addonItem} addons={addons} onConfirm={(a, sw) => { addToCart(addonItem, a, sw); setAddonItem(null); }} onCancel={()=>setAddonItem(null)} />}
@@ -2170,20 +2159,21 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
         </div>
         <input type="date" value={selectedDate} onChange={e=>setSelectedDate(e.target.value)} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", fontSize:13 }} />
         <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()-1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12 }}>← ກ່ອນ</button>
-        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()+1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12 }}>ຕໍ່ไป →</button>
-        <button onClick={()=>setSelectedDate(new Date().toISOString().slice(0,10))} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#f0f9ff", color:"#0284c7", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວันນີ້</button>
+        <button onClick={()=>{const d=new Date(selectedDate);d.setDate(d.getDate()+1);setSelectedDate(d.toISOString().slice(0,10));}} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#fff", cursor:"pointer", fontSize:12 }}>ຕໍ່ໄປ →</button>
+        <button onClick={()=>setSelectedDate(new Date().toISOString().slice(0,10))} style={{ padding:"8px 12px", borderRadius:8, border:"1px solid #e5e7eb", background:"#f0f9ff", color:"#0284c7", cursor:"pointer", fontSize:12, fontWeight:600 }}>ວັນນີ້</button>
       </div>
 
-      {/* KPI Cards */}
-      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(145px,1fr))", gap:12, marginBottom:20 }}>
-        {[
+      {/* KPI Cards: totals, then the same revenue split by payment method */}
+      {[[
           ["💰","ລາຍໄດ້",K(totalRevenue),"#7c3aed"],
           ["🧾","ໃບບິນ",totalOrders,"#16a34a"],
           ["📈","ສະເລ່ຍ",K(avg),"#2563eb"],
-          ["💵","ສົດ",K(cashSales),"#ea580c"],
-          ["📲","QR",K(qrSales),"#7c3aed"],
           ...(dlFee>0 ? [["🛵","ຫຼັງຫັກຄ່າຄອມ",K(netRevenue),"#db2777"]] : [["🎁","FOC",focCount+" ໃບ","#6b7280"]]),
-        ].map(([ic,l,v,c]) => (
+        ], [
+          ...PAY_ORDER.map(payInfo).filter(m => !m.free && (["transfer","cash"].includes(m.id) || byPay(m.id) > 0)).map(m => [m.icon, m.lao, K(byPay(m.id)), m.tint]),
+        ]].map((row, i) => (
+      <div key={i} style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(145px,1fr))", gap:12, marginBottom:i ? 20 : 12 }}>
+        {row.map(([ic,l,v,c]) => (
           <div key={l} style={{ background:"#fff", borderRadius:12, padding:14, border:"1px solid #e5e7eb" }}>
             <div style={{ fontSize:20 }}>{ic}</div>
             <div style={{ fontSize:11, color:"#6b7280", marginTop:4 }}>{l}</div>
@@ -2191,6 +2181,7 @@ function DashboardView({ sales, menu, masked, onToggleNumbers }) {
           </div>
         ))}
       </div>
+      ))}
 
       {/* 7-Day Sales Trend */}
       <div style={{ background:"#fff", borderRadius:12, padding:16, border:"1px solid #e5e7eb", marginBottom:16 }}>
