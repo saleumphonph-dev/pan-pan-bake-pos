@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-2";
+const BUILD_VERSION = "2027.01.01-3";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -375,7 +375,11 @@ const PAY_ORDER = ["transfer", "cash", "qr", "foodpanda", "eget", "foc"];
 // What checkout starts on until the cashier picks a method. App menus carry app
 // prices, so an order rung up from one defaults to that app, not to a transfer.
 const APP_PAY = { food_panda:"foodpanda", drink_foodpanda:"foodpanda", eget:"eget", drink_eget:"eget" };
-const suggestPay = (cart) => cart.map(i => APP_PAY[i.cat]).find(Boolean) || "transfer";
+const appPayOf = (cart) => cart.map(i => APP_PAY[i.cat]).find(Boolean);
+const suggestPay = (cart) => appPayOf(cart) || "transfer";
+// Only the methods that fit the order: an app order is settled by that app, a shop
+// order never is. FOC fits both.
+const payOptions = (cart) => { const app = appPayOf(cart); return PAY_ORDER.map(payInfo).filter(p => p.free || (app ? p.id === app : !p.fee)); };
 // One-tap cash amounts: the next round sums a customer is likely to hand over.
 const cashChoices = (total) => total <= 0 ? [] :
   [...new Set([50000, 100000, 200000].map(n => Math.ceil(total / n) * n))].filter(v => v > total);
@@ -1312,7 +1316,9 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const [group, setGroup] = useState("all"); // second-row chip inside a grouped category
   const [search, setSearch] = useState("");
   const [payPick, setPayment] = useState(null);  // null until the cashier picks one
-  const payment = payPick || suggestPay(cart);
+  const payChoices = payOptions(cart);
+  // A pick made before the order changed price list no longer counts.
+  const payment = payChoices.some(p => p.id === payPick) ? payPick : suggestPay(cart);
   const [bank, setBank] = useState(BANKS[0]);   // which account a transfer landed in
   const [received, setReceived] = useState("");
   const [discount, setDiscount] = useState(draft.discount || 0);
@@ -1467,10 +1473,10 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   // NOT components — so React reuses the same elements between renders and the
   // inputs inside never lose focus mid-typing.
   const payPicker = () => (
-    <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6,marginBottom:10 }}>
-      {PAY_ORDER.map(payInfo).map(o => (
+    <div style={{ display:"grid",gridTemplateColumns:`repeat(${payChoices.length},1fr)`,gap:6,marginBottom:10 }}>
+      {payChoices.map(o => (
         <button key={o.id} onClick={()=>setPayment(o.id)} style={{
-          padding:"8px 4px",borderRadius:8,border:payment===o.id?"2px solid #1a1a2e":"1px solid #e5e7eb",
+          padding:"8px 4px",minHeight:48,borderRadius:8,border:payment===o.id?"2px solid #1a1a2e":"1px solid #e5e7eb",
           background:payment===o.id?"#1a1a2e":"#fff",color:payment===o.id?"#f4d03f":"#374151",
           fontWeight:payment===o.id?700:500,cursor:"pointer",fontSize:12,lineHeight:1.25
         }}><div style={{ fontSize:16 }}>{o.icon}</div>{o.lao}</button>
