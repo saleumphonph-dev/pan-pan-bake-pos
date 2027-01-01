@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-4";
+const BUILD_VERSION = "2027.01.02-5";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -1337,30 +1337,32 @@ function qrMatrix(text) {
 // Turned towards the customer: their order on the left, the code on the right.
 // On a narrow screen the code comes first and the order stands under it.
 function QRModal({ items, subtotal, discount, amount, bank, onConfirm, onCancel }) {
-  const [wide, setWide] = useState(() => window.innerWidth >= 640);
-  useEffect(() => { const f = () => setWide(window.innerWidth >= 640); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => { const f = () => setWidth(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
+  // Read from across the counter: as large as fits, one step down for a long order so more of it shows at once.
+  const wide = width >= 640, big = (width >= 1000 ? 23 : wide ? 20 : 19) - (wide && items.length > 6 ? 3 : 0), small = big - 5;
   const m = qrMatrix(bankQrWithAmount(BANK_QR[bank], amount)), n = m.length + 8; // 4 blank modules each side
   const d = m.map((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : "").join("")).join("");
   const count = items.reduce((a, it) => a + it.qty, 0);
-  const line = { display:"flex",justifyContent:"space-between",gap:10,fontSize:15,color:"var(--ink2,#374151)",marginTop:6 };
+  const line = { display:"flex",justifyContent:"space-between",gap:10,fontSize:big-2,color:"var(--ink2,#374151)",marginTop:6 };
   const order = (
-    <div data-qr="order" style={{ display:"flex",flexDirection:"column",minWidth:0,minHeight:0,textAlign:"left",background:"var(--softer,#f9fafb)",borderRadius:"calc(12px * var(--r,1))",padding:"14px 16px",boxSizing:"border-box",...(wide?{ flex:"1 1 0" }:{ marginTop:12 }) }}>
-      <div style={{ fontSize:18,fontWeight:700,marginBottom:6 }}>ລາຍການຂອງທ່ານ <span style={{ fontSize:13,fontWeight:500,color:"var(--mute,#6b7280)" }}>Your order</span></div>
+    <div data-qr="order" style={{ display:"flex",flexDirection:"column",minWidth:0,minHeight:0,textAlign:"left",background:"var(--softer,#f9fafb)",borderRadius:"calc(12px * var(--r,1))",padding:"14px 16px",boxSizing:"border-box",...(wide?{ flex:width>=1000?"1.35 1 0":"1 1 0" }:{ marginTop:12 }) }}>
+      <div style={{ fontSize:big,fontWeight:700,marginBottom:6 }}>ລາຍການຂອງທ່ານ <span style={{ fontSize:small,fontWeight:500,color:"var(--mute,#6b7280)" }}>Your order</span></div>
       <div data-qr="list" style={{ ...(wide?{ flex:"1 1 auto",minHeight:0,overflowY:"auto" }:null) }}>
         {items.map(it => {
           const main = (it.custom ? it.name : it.nameLao) || it.name, sub = it.custom ? it.nameLao : it.name;
           return (
             <div key={cartKey(it)} style={{ display:"flex",gap:10,alignItems:"flex-start",padding:"8px 0",borderTop:"1px solid var(--line,#e5e7eb)" }}>
-              <span style={{ fontSize:16,fontWeight:700,minWidth:30,lineHeight:1.4 }}>{it.qty}×</span>
+              <span style={{ fontSize:big,fontWeight:700,minWidth:big*1.7,lineHeight:1.4 }}>{it.qty}×</span>
               <div style={{ flex:1,minWidth:0,overflowWrap:"anywhere" }}>
-                <div style={{ fontSize:16,fontWeight:600,lineHeight:1.4 }}>{main}</div>
-                {sub && sub !== main && <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{sub}</div>}
-                {it.sweetness && <div style={{ fontSize:13,color:"var(--ok2,#15803d)" }}>{sweetLabel(it.sweetness)}</div>}
-                {(it.addons || []).map(a => <div key={a.id} style={{ fontSize:13,color:"var(--price,#7c3aed)" }}>+ {a.nameLao || a.name} ({formatKip(a.price)})</div>)}
+                <div style={{ fontSize:big,fontWeight:600,lineHeight:1.4 }}>{main}</div>
+                {sub && sub !== main && <div style={{ fontSize:small,color:"var(--mute,#6b7280)" }}>{sub}</div>}
+                {it.sweetness && <div style={{ fontSize:small,color:"var(--ok2,#15803d)" }}>{sweetLabel(it.sweetness)}</div>}
+                {(it.addons || []).map(a => <div key={a.id} style={{ fontSize:small,color:"var(--price,#7c3aed)" }}>+ {a.nameLao || a.name} ({formatKip(a.price)})</div>)}
               </div>
               <div style={{ textAlign:"right",whiteSpace:"nowrap" }}>
-                <div style={{ fontSize:16,fontWeight:700,lineHeight:1.4 }}>{formatKip(itemPrice(it) * it.qty)}</div>
-                {it.qty > 1 && <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{formatKip(itemPrice(it))}</div>}
+                <div style={{ fontSize:big,fontWeight:700,lineHeight:1.4 }}>{formatKip(itemPrice(it) * it.qty)}</div>
+                {it.qty > 1 && <div style={{ fontSize:small,color:"var(--mute,#6b7280)" }}>{formatKip(itemPrice(it))}</div>}
               </div>
             </div>
           );
@@ -1369,7 +1371,7 @@ function QRModal({ items, subtotal, discount, amount, bank, onConfirm, onCancel 
       <div style={{ borderTop:"2px solid var(--bar,#1a1a2e)",paddingTop:4,flexShrink:0 }}>
         {discount > 0 && <div style={line}><span>ລວມ</span><span>{formatKip(subtotal)}</span></div>}
         {discount > 0 && <div style={{ ...line,color:"var(--bad,#dc2626)" }}><span>ສ່ວນຫຼຸດ / Discount</span><span>-{formatKip(discount)}</span></div>}
-        <div style={{ ...line,fontSize:19,fontWeight:700,color:"var(--ink,#1a1a2e)" }}><span>ທັງໝົດ <span style={{ fontSize:13,fontWeight:500,color:"var(--mute,#6b7280)" }}>{count} ລາຍການ</span></span><span>{formatKip(amount)}</span></div>
+        <div style={{ ...line,alignItems:"baseline",fontSize:big+4,fontWeight:700,color:"var(--ink,#1a1a2e)" }}><span>ທັງໝົດ <span style={{ fontSize:small,fontWeight:500,color:"var(--mute,#6b7280)" }}>{count} ລາຍການ</span></span><span>{formatKip(amount)}</span></div>
       </div>
     </div>
   );
@@ -1382,7 +1384,7 @@ function QRModal({ items, subtotal, discount, amount, bank, onConfirm, onCancel 
   );
   return (
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100,padding:12 }}>
-      <div role="dialog" aria-label="QR" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:18,maxWidth:wide?900:420,width:"100%",maxHeight:"100%",boxSizing:"border-box",textAlign:"center",display:"flex",flexDirection:"column" }}>
+      <div role="dialog" aria-label="QR" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:18,maxWidth:wide?1120:420,width:"100%",maxHeight:"100%",boxSizing:"border-box",textAlign:"center",display:"flex",flexDirection:"column" }}>
         <div style={wide?{ display:"flex",gap:18,flex:"1 1 auto",minHeight:0 }:{ flex:"1 1 auto",minHeight:0,overflowY:"auto" }}>{wide ? <>{order}{code}</> : <>{code}{order}</>}</div>
         {/* For the staff: always in reach, however long the order is. */}
         <div style={{ flexShrink:0,marginTop:12,...(wide?{ display:"flex",gap:12,alignItems:"center" }:null) }}>
