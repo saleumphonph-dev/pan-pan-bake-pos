@@ -10,7 +10,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.01-3";
+const BUILD_VERSION = "2027.01.01-4";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -378,8 +378,9 @@ const APP_PAY = { food_panda:"foodpanda", drink_foodpanda:"foodpanda", eget:"ege
 const appPayOf = (cart) => cart.map(i => APP_PAY[i.cat]).find(Boolean);
 const suggestPay = (cart) => appPayOf(cart) || "transfer";
 // Only the methods that fit the order: an app order is settled by that app, a shop
-// order never is. FOC fits both.
-const payOptions = (cart) => { const app = appPayOf(cart); return PAY_ORDER.map(payInfo).filter(p => p.free || (app ? p.id === app : !p.fee)); };
+// order never is. FOC fits both. "qr" is kept for old bills only: a customer who
+// scans pays into a bank account, so it is rung up as a transfer to that bank.
+const payOptions = (cart) => { const app = appPayOf(cart); return PAY_ORDER.map(payInfo).filter(p => p.free || (app ? p.id === app : !p.fee && p.id !== "qr")); };
 // One-tap cash amounts: the next round sums a customer is likely to hand over.
 const cashChoices = (total) => total <= 0 ? [] :
   [...new Set([50000, 100000, 200000].map(n => Math.ceil(total / n) * n))].filter(v => v > total);
@@ -1140,24 +1141,113 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
 }
 
 // ============================================================
-// QR MODAL
+// PAYMENT QR
 // ============================================================
-function QRModal({ amount, qrImage, shopInfo, onConfirm, onCancel }) {
+// ── Payment QR with the bill's amount ──
+// The bank's printed shop QR is Lao QR (EMV format: tag + 2-digit length + value).
+// Adding tag 54 (amount), marking it single-use (tag 01 = 12) and recomputing the
+// checksum (tag 63) gives a code that opens the bank app with the amount filled in.
+// Kept in the code, not in settings: settings can be edited from any device, and a
+// changed code would send customers' money to someone else.
+// A bank is listed only once its app has been tested with an amount.
+const BANK_QR = {
+  BCEL: "00020101021115312031041800520446mch6a6ada372e7f38590016A00526628466257701082771041802030020316mch6a6ada372e7f65204581253034185802LA5925 PAN PAN BAKERY SOUPHANSA6002VT62200716stk6a6adaa95fac76304DB99",
+};
+const emvCrc = (s) => {
+  let c = 0xffff;
+  for (const ch of s) { c ^= ch.charCodeAt(0) << 8; for (let i = 0; i < 8; i++) c = (c & 0x8000 ? (c << 1) ^ 0x1021 : c << 1) & 0xffff; }
+  return c.toString(16).toUpperCase().padStart(4, "0");
+};
+const bankQrWithAmount = (base, amount) => {
+  let out = "";
+  for (let i = 0; i < base.length;) {
+    const tag = base.slice(i, i + 2), n = Number(base.slice(i + 2, i + 4)), v = base.slice(i + 4, i + 4 + n), amt = String(Math.round(amount));
+    i += 4 + n;
+    if (tag === "54" || tag === "63") continue;
+    out += tag === "01" ? "010212" : tag + String(n).padStart(2, "0") + v;
+    if (tag === "53") out += "54" + String(amt.length).padStart(2, "0") + amt;
+  }
+  out += "6304";
+  return out + emvCrc(out);
+};
+
+// Small QR encoder (byte mode, error level M, sizes 1-13) so no library is needed.
+// Returns rows of booleans, true = black.
+function qrMatrix(text) {
+  const data = [...text].map(c => c.charCodeAt(0)); // bank codes are plain ASCII
+  const ECC = [0,10,16,26,18,24,16,18,22,22,26,30,22,22], BLOCKS = [0,1,1,1,2,2,4,4,4,5,5,5,8,9];
+  const rawBits = (v) => { let r = (16 * v + 128) * v + 64; if (v > 1) { const n = (v / 7 | 0) + 2; r -= (25 * n - 10) * n - 55; if (v > 6) r -= 36; } return r; };
+  let ver = 1, dataLen, lenBits;
+  for (;; ver++) {
+    if (ver > 13) throw new Error("QR text too long");
+    dataLen = (rawBits(ver) / 8 | 0) - ECC[ver] * BLOCKS[ver]; lenBits = ver < 10 ? 8 : 16;
+    if (4 + lenBits + data.length * 8 <= dataLen * 8) break;
+  }
+  const bits = [], put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push(v >>> i & 1); };
+  put(4, 4); put(data.length, lenBits); data.forEach(b => put(b, 8));
+  put(0, Math.min(4, dataLen * 8 - bits.length)); put(0, (8 - bits.length % 8) % 8);
+  for (let p = 0xec; bits.length < dataLen * 8; p ^= 0xec ^ 0x11) put(p, 8);
+  const bytes = []; for (let i = 0; i < bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8).join(""), 2));
+  // Reed-Solomon error correction, block by block, then interleaved
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= (y >>> i & 1) * x; } return z; };
+  const eccLen = ECC[ver], nb = BLOCKS[ver], raw = rawBits(ver) / 8 | 0, gen = Array(eccLen).fill(0); gen[eccLen - 1] = 1;
+  for (let i = 0, root = 1; i < eccLen; i++, root = mul(root, 2)) for (let j = 0; j < eccLen; j++) gen[j] = mul(gen[j], root) ^ (gen[j + 1] || 0);
+  const shortN = nb - raw % nb, shortLen = (raw / nb | 0) - eccLen, blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) {
+    const d = bytes.slice(k, k += shortLen + (i < shortN ? 0 : 1)), rem = Array(eccLen).fill(0);
+    for (const b of d) { const f = b ^ rem.shift(); rem.push(0); gen.forEach((g, j) => { rem[j] ^= mul(g, f); }); }
+    blocks.push([d, rem]);
+  }
+  const all = [];
+  for (let i = 0; i <= shortLen; i++) blocks.forEach(([d]) => { if (i < d.length) all.push(d[i]); });
+  for (let i = 0; i < eccLen; i++) blocks.forEach(([, e]) => all.push(e[i]));
+  // Fixed patterns
+  const size = ver * 4 + 17, m = Array.from({ length: size }, () => Array(size).fill(false)), fixed = m.map(r => r.map(() => false));
+  const set = (x, y, v) => { if (x >= 0 && y >= 0 && x < size && y < size) { m[y][x] = !!v; fixed[y][x] = true; } };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]]) for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const r = Math.max(Math.abs(x), Math.abs(y)); set(cx + x, cy + y, r !== 2 && r !== 4); }
+  if (ver > 1) {
+    const n = (ver / 7 | 0) + 2, step = Math.ceil((ver * 4 + 4) / (n * 2 - 2)) * 2, pos = [6]; for (let p = size - 7; pos.length < n; p -= step) pos.splice(1, 0, p);
+    pos.forEach((cx, i) => pos.forEach((cy, j) => { if ((i === 0 && j === 0) || (i === 0 && j === n - 1) || (i === n - 1 && j === 0)) return; for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) set(cx + x, cy + y, Math.max(Math.abs(x), Math.abs(y)) !== 1); }));
+  }
+  if (ver > 6) { let r = ver; for (let i = 0; i < 12; i++) r = (r << 1) ^ ((r >>> 11) * 0x1f25); const b = ver << 12 | r; for (let i = 0; i < 18; i++) { const a = size - 11 + i % 3, c = i / 3 | 0; set(a, c, b >>> i & 1); set(c, a, b >>> i & 1); } }
+  const format = (mask) => { let r = mask; for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537); const b = (mask << 10 | r) ^ 0x5412, bit = (i) => b >>> i & 1;
+    for (let i = 0; i < 6; i++) set(8, i, bit(i)); set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8)); for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i)); for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i)); set(8, size - 8, true); };
+  format(0);
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2) { if (right === 6) right = 5; for (let v = 0; v < size; v++) for (let j = 0; j < 2; j++) { const x = right - j, y = ((right + 1) & 2) === 0 ? size - 1 - v : v; if (!fixed[y][x] && i < all.length * 8) { m[y][x] = !!(all[i >>> 3] >>> (7 - (i & 7)) & 1); i++; } } }
+  // Pick the mask that is easiest to scan
+  const MASKS = [(x,y)=>(x+y)%2, (x,y)=>y%2, (x)=>x%3, (x,y)=>(x+y)%3, (x,y)=>((x/3|0)+(y/2|0))%2, (x,y)=>x*y%2+x*y%3, (x,y)=>(x*y%2+x*y%3)%2, (x,y)=>((x+y)%2+x*y%3)%2];
+  const flip = (k) => { for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fixed[y][x] && MASKS[k](x, y) === 0) m[y][x] = !m[y][x]; };
+  const score = () => {
+    let p = 0, dark = 0;
+    for (const g of [m, m[0].map((_, x) => m.map(r => r[x]))]) for (const row of g) {
+      for (let a = 0; a < size;) { let b = a; while (b < size && row[b] === row[a]) b++; if (b - a >= 5) p += b - a - 2; a = b; }
+      const s = row.map(Number).join(""); for (const f of ["10111010000", "00001011101"]) for (let a = s.indexOf(f); a >= 0; a = s.indexOf(f, a + 1)) p += 40;
+    }
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { dark += m[y][x]; if (x && y && m[y][x] === m[y-1][x] && m[y][x] === m[y][x-1] && m[y][x] === m[y-1][x-1]) p += 3; }
+    return p + Math.floor(Math.abs(dark * 20 / (size * size) - 10)) * 10;
+  };
+  let best = 0, low = Infinity;
+  for (let k = 0; k < 8; k++) { flip(k); format(k); const s = score(); if (s < low) { low = s; best = k; } flip(k); }
+  flip(best); format(best);
+  return m;
+}
+
+function QRModal({ amount, bank, onConfirm, onCancel }) {
+  const m = qrMatrix(bankQrWithAmount(BANK_QR[bank], amount)), n = m.length + 8; // 4 blank modules each side
+  const d = m.map((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : "").join("")).join("");
   return (
-    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
-      <div style={{ background:"#fff",borderRadius:16,padding:24,maxWidth:360,width:"90%",textAlign:"center" }}>
-        <div style={{ fontSize:18,fontWeight:700,marginBottom:4 }}>📲 ສະແກນເພື່ອຈ່າຍ</div>
-        <div style={{ fontSize:12,color:"#6b7280",marginBottom:14 }}>Scan via {shopInfo.qrBank}</div>
-        <div style={{ background:"#f9f6f0",padding:12,borderRadius:12,marginBottom:14 }}>
-          {qrImage ? <img src={qrImage} alt="QR" style={{ width:"100%",maxWidth:240,height:"auto",margin:"0 auto",display:"block",borderRadius:8 }} />
-            : <div style={{ width:200,height:200,margin:"0 auto",background:"#e5e7eb",borderRadius:8,display:"flex",alignItems:"center",justifyContent:"center",fontSize:13,color:"#9ca3af" }}>Upload QR in Settings</div>}
-        </div>
-        <div style={{ fontSize:13,fontWeight:600 }}>{shopInfo.qrAccount}</div>
-        <div style={{ fontSize:12,color:"#6b7280",fontFamily:"monospace" }}>{shopInfo.qrNumber}</div>
-        <div style={{ fontSize:24,fontWeight:700,color:"#7c3aed",margin:"10px 0" }}>{formatKip(amount)}</div>
+    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1100,padding:12 }}>
+      <div role="dialog" aria-label="QR" style={{ background:"#fff",borderRadius:16,padding:18,maxWidth:420,width:"100%",maxHeight:"100%",overflowY:"auto",boxSizing:"border-box",textAlign:"center" }}>
+        <div style={{ fontSize:18,fontWeight:700 }}>📲 ສະແກນເພື່ອຈ່າຍ · {bank}</div>
+        <div style={{ fontSize:32,fontWeight:800,color:"#1a1a2e",margin:"4px 0" }}>{formatKip(amount)}</div>
+        <svg viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" style={{ display:"block",width:"100%",maxWidth:"min(360px, 52vh)",margin:"0 auto",background:"#fff" }}><path d={d} fill="#000" /></svg>
+        <div style={{ fontSize:13,color:"#92400e",background:"#fef3c7",borderRadius:8,padding:"8px 10px",margin:"8px 0 12px",lineHeight:1.5 }}>⚠️ ກວດເບິ່ງແຈ້ງເຕືອນຂອງທະນາຄານກ່ອນ ແລ້ວຈຶ່ງກົດ "ໄດ້ຮັບເງິນແລ້ວ"</div>
         <div style={{ display:"flex",gap:8 }}>
-          <button onClick={onCancel} style={{ flex:1,padding:12,background:"#f3f4f6",border:"none",borderRadius:10,fontWeight:600,cursor:"pointer" }}>ຍົກເລີກ</button>
-          <button onClick={onConfirm} style={{ flex:2,padding:12,background:"#16a34a",color:"#fff",border:"none",borderRadius:10,fontWeight:700,cursor:"pointer" }}>✅ ຢືນຢັນຈ່າຍ</button>
+          <button onClick={onCancel} style={{ flex:1,minHeight:48,background:"#f3f4f6",color:"#374151",border:"none",borderRadius:10,fontWeight:600,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>← ກັບໄປ</button>
+          <button onClick={onConfirm} style={{ flex:2,minHeight:48,background:"#15803d",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>✅ ໄດ້ຮັບເງິນແລ້ວ</button>
         </div>
       </div>
     </div>
@@ -1516,6 +1606,9 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
             }}>🏦 {b}</button>
           ))}
         </div>
+        {BANK_QR[bank] && total > 0 && (
+          <button onClick={()=>setShowQR(true)} style={{ width:"100%",minHeight:48,marginTop:6,borderRadius:8,border:"2px solid #2563eb",background:"#fff",color:"#1d4ed8",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>📲 ສະແດງ QR · {formatKip(total)}</button>
+        )}
       </div>
     )}
     {pay.fee && (
@@ -1606,7 +1699,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         {/* The button names the method: transfer is pre-selected, so a cash sale must be easy to spot. */}
         <button onClick={checkout} disabled={cashShort}
           style={{ width:"100%",padding:13,background:"#15803d",color:"#fff",border:"none",borderRadius:10,fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort?0.5:1 }}>
-          {payment==="qr"?"📲 ສ້າງ QR":pay.free?"🎁 ຢືນຢັນ FOC":`✅ ຢືນຢັນ · ${pay.icon} ${pay.lao}${pay.bank?` ${bank}`:""}`}
+          {pay.free?"🎁 ຢືນຢັນ FOC":`✅ ຢືນຢັນ · ${pay.icon} ${pay.lao}${pay.bank?` ${bank}`:""}`}
         </button>
         <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",minHeight:40,padding:8,background:"transparent",color:"#4b5563",border:"none",fontSize:13,cursor:"pointer" }}>← ກັບໄປ</button>
       </div>
@@ -1639,7 +1732,6 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 
   const checkout = () => {
     if (cart.length === 0) return;
-    if (payment === "qr") { setShowQR(true); return; }
     finalize();
   };
 
@@ -1894,7 +1986,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         onRemove={()=>{ setCart(prev=>prev.filter(c=>c.id!==customItem.id)); setCustomItem(null); }} />}
       {addonItem && <AddonModal item={addonItem} addons={addons} onConfirm={(a, sw) => { addToCart(addonItem, a, sw); setAddonItem(null); }} onCancel={()=>setAddonItem(null)} />}
       {showParkModal && <ParkModal onConfirm={parkOrder} onCancel={()=>setShowParkModal(false)} />}
-      {showQR && <QRModal amount={total} qrImage={qrImage} shopInfo={shopInfo} onConfirm={()=>finalize("qr")} onCancel={()=>setShowQR(false)} />}
+      {showQR && <QRModal amount={total} bank={bank} onConfirm={()=>finalize("transfer")} onCancel={()=>setShowQR(false)} />}
       {receipt && <ReceiptModal order={receipt} shopInfo={shopInfo} onClose={()=>setReceipt(null)} onSaveRemark={(o)=>{ setReceipt(o); onUpdateSale && onUpdateSale(o); }} />}
     </div>
   );
