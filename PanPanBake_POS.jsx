@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-11";
+const BUILD_VERSION = "2027.01.02-12";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -334,7 +334,7 @@ function exportMenuCsv(menu, categories) {
 /** Sales and expenses as CSV, for a spreadsheet or the accountant. */
 function exportSalesCsv() {
   const sales = (stor.get("sales", []) || []).filter(s => !s.deleted);
-  const head = ["date","bill_id","cashier","payment","bank","fee_pct","fee","payout","voided","items","qty","discount","total","net"];
+  const head = ["date","bill_id","cashier","payment","bank","fee_pct","fee","payout","voided","items","qty","discount","total","net","delivery_cost","delivery_paid"];
   const rows = sales.map(s => {
     const qty = (s.items||[]).reduce((a,i)=>a+(Number(i.qty)||0),0);
     const gross = (s.items||[]).reduce((a,i)=>a+itemPrice(i)*(Number(i.qty)||0),0);
@@ -342,7 +342,7 @@ function exportSalesCsv() {
              s.feePct ? orderFee(s) : "", s.feePct ? orderPayout(s) : "",
              s.voided ? "VOID" : "",
              (s.items||[]).map(i=>`${i.name} x${i.qty}`).join("; "),
-             qty, s.discount||0, gross, gross-(s.discount||0) ].map(csvCell).join(",");
+             qty, s.discount||0, gross, gross-(s.discount||0), dlvFee(s)||"", s.deliveryPaid||"" ].map(csvCell).join(",");
   });
   const name = `panpan-sales-${localDay(new Date())}.csv`;
   // BOM so Excel opens Lao text correctly
@@ -494,6 +494,38 @@ const FEE_CFG_DEFAULT = { foodpanda: 20, eget: 20 };
 const orderFee = (o) => Math.round(((o.total||0) - (o.discount||0)) * (Number(o.feePct)||0) / 100);
 const orderPayout = (o) => ((o.total||0) - (o.discount||0)) - orderFee(o);
 
+// Delivery cost on a shop bill. It belongs to the driver, so it is kept beside the sale
+// and never inside total: sales, profit and reports do not see it.
+//   deliveryPaid — "driver": the customer pays the driver; the bill only mentions it.
+//                  "till" / "bank": the customer pays it to the shop with the bill, and
+//                  the shop hands it on, in cash from the drawer or by transfer.
+const dlvFee = (o) => o.deliveryPaid ? Number(o.deliveryFee) || 0 : 0;
+const dlvShop = (o) => o.deliveryPaid === "driver" ? 0 : dlvFee(o);
+const billDue = (o) => (o.total||0) - (o.discount||0) + dlvShop(o); // what the customer pays the shop
+const NO_DLV = { on:false, fee:"", to:"", via:"till" };
+// What that money did to one shift. `till` is the change in the drawer: a fee that came in
+// by transfer but was handed to the driver in cash leaves the drawer short by that much.
+const dlvSums = (sales) => {
+  const d = { fee:0, cash:0, banks:{}, outTill:0, outBank:0 };
+  sales.forEach(o => { const f = dlvShop(o); if (!f || o.voided) return; d.fee += f;
+    if (o.payment === "cash") d.cash += f; else { const b = o.bank || payInfo(o.payment).full; d.banks[b] = (d.banks[b]||0) + f; }
+    if (o.deliveryPaid === "till") d.outTill += f; else d.outBank += f; });
+  return { ...d, till:d.cash - d.outTill };
+};
+function DeliveryLines({ d, fmt }) {
+  if (!d.fee) return null;
+  const line = (k, v, sign) => v > 0 && <div key={k} style={{ display:"flex",justifyContent:"space-between",gap:8,marginBottom:2 }}><span>{k}</span><span style={{ whiteSpace:"nowrap" }}>{sign}{fmt(v)}</span></div>;
+  return (
+    <div data-dlv="shift" style={{ margin:"6px 0",padding:"7px 9px",background:"var(--soft,#f3f4f6)",borderRadius:"calc(6px * var(--r,1))",fontSize:12,color:"var(--ink2,#374151)" }}>
+      <div style={{ fontWeight:700,marginBottom:3 }}>🛵 ຄ່າຈັດສົ່ງ (ບໍ່ແມ່ນຍອດຂາຍ)</div>
+      {Object.entries(d.banks).map(([b,v]) => line(`ລູກຄ້າໂອນມານຳບິນ · ${b}`, v, "+"))}
+      {line("ລູກຄ້າຈ່າຍເງິນສົດ", d.cash, "+")}
+      {line("ໃຫ້ຄົນສົ່ງ · ເງິນສົດຈາກກະ", d.outTill, "−")}
+      {line("ໃຫ້ຄົນສົ່ງ · ໂອນ", d.outBank, "−")}
+    </div>
+  );
+}
+
 /** Wage for one person in one month. Returns the breakdown the UI shows and the
  *  final amount. Exceptions are the only attendance rows that exist, so a person
  *  with none is simply paid in full. */
@@ -610,6 +642,7 @@ const saleNotice = (o) => {
   });
   if (o.items.length > NOTICE_LINES) lines.push(`+ ອີກ ${o.items.length - NOTICE_LINES} ລາຍການ`);
   if (o.discount > 0) lines.push(`ສ່ວນຫຼຸດ: -${num(o.discount)}`);
+  if (dlvFee(o) > 0) lines.push(`🛵 ຄ່າຈັດສົ່ງ: ${num(dlvFee(o))} (${dlvShop(o) ? "ຈ່າຍກັບຮ້ານ" : "ຈ່າຍກັບຄົນສົ່ງ"})`);
   lines.push(`ລວມ: ${paid}${pay.free ? ` (ຟຣີ, ມູນຄ່າ ${num(net)})` : ""}${o.cashier ? ` · ${o.cashier}` : ""}`);
   return { title: `🔔 ຂາຍໃໝ່ ${paid} · ${pay.icon} ${pay.lao}`, body: lines.join("\n") };
 };
@@ -723,7 +756,7 @@ function receiptText(order, shopInfo) {
   const sep = "-".repeat(cols);
   const center = (s = "") => { s = String(s); if (s.length >= cols) return s.slice(0, cols); return " ".repeat(Math.floor((cols - s.length) / 2)) + s; };
   const lr = (l = "", r = "") => { l = String(l); r = String(r); const sp = cols - l.length - r.length; return sp > 0 ? l + " ".repeat(sp) + r : (l + " " + r); };
-  const net = order.total - (order.discount || 0);
+  const net = billDue(order);
   const isFOC = !!payInfo(order.payment).free;
   // Latin label for the thermal font, with the bank appended so a transfer bill
   // can be matched against the right statement later.
@@ -755,6 +788,7 @@ function receiptText(order, shopInfo) {
   t += sep + "\n";
   t += lr("Subtotal", kip(order.total)) + "\n";
   if (order.discount > 0) t += lr("Discount", "-" + kip(order.discount)) + "\n";
+  if (dlvShop(order) > 0) t += lr("Delivery", kip(dlvShop(order))) + "\n";
   // TOTAL boxed in double lines so the customer can tell it apart from subtotal
   t += dbl + "\n";
   t += lr("TOTAL", isFOC ? "FOC" : kip(net)) + "\n";
@@ -763,6 +797,7 @@ function receiptText(order, shopInfo) {
     t += lr("Cash", kip(order.received)) + "\n";
     t += lr("Change", kip(order.received - net)) + "\n";
   }
+  if (dlvFee(order) > dlvShop(order)) t += lr("Delivery (pay driver)", kip(dlvFee(order))) + "\n";
   // Remark prints as entered. NOTE: Lao text here will only render correctly in
   // image/dialog print mode — the printer's text font has no Lao glyphs.
   if (order.note) { t += sep + "\n" + "Remark:\n" + order.note + "\n"; }
@@ -799,7 +834,7 @@ function printReceipt(order, shopInfo) {
   // Fonts tuned for the ~360px width. SIDE = even left/right margin (px).
   const F = { base:16, shop:24, lao:12, meta:16, item:16, row:17, grand:25, foc:22, foot:11, padY:10, side:12, logo:130 };
 
-  const net = order.total - (order.discount || 0);
+  const net = billDue(order);
   const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;" }[c]));
   const itemsHtml = order.items.map(it => {
     const addonText = (it.addons || []).map(a => `+ ${a.nameLao} (${formatKip(a.price)})`).join("<br>");
@@ -886,10 +921,12 @@ ${remarkHtml}
 <table class="items">${itemsHeader}${itemsHtml}</table>
 <div class="row subtotal"><span>ລວມຍ່ອຍ / Subtotal (${order.items.reduce((s,i)=>s+i.qty,0)})</span><span>${formatKip(order.total)}</span></div>
 ${order.discount > 0 ? `<div class="row"><span>ສ່ວນຫຼຸດ / Discount</span><span>-${formatKip(order.discount)}</span></div>` : ""}
+${dlvShop(order) > 0 ? `<div class="row"><span>ຄ່າຈັດສົ່ງ / Delivery</span><span>${formatKip(dlvShop(order))}</span></div>` : ""}
 <div class="row grand"><span>ທັງໝົດ / TOTAL</span><span>${isFOC ? "FOC ★" : formatKip(net)}</span></div>
 ${order.payment === "cash" && order.received ? `
 <div class="row"><span>ຮັບເງິນ / Cash</span><span>${formatKip(order.received)}</span></div>
 <div class="row"><span>ເງິນທອນ / Change</span><span>${formatKip(order.received - net)}</span></div>` : ""}
+${dlvFee(order) > dlvShop(order) ? `<div class="row subtotal"><span>ຄ່າຈັດສົ່ງ (ຈ່າຍກັບຄົນສົ່ງ)<br>Delivery, pay driver</span><span>${formatKip(dlvFee(order))}</span></div>` : ""}
 <div class="footer">${esc(shopInfo.footer)}<br><small>v${BUILD_VERSION}</small></div>`;
 
   // IMPORTANT: This tablet's Android/RawBT print path renders the page using
@@ -1151,7 +1188,7 @@ function AddonModal({ item, addons, onConfirm, onCancel }) {
 // RECEIPT MODAL
 // ============================================================
 function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
-  const net = order.total - (order.discount || 0);
+  const net = billDue(order);
   const isFOC = !!payInfo(order.payment).free;
   const payLabel = `${payInfo(order.payment).icon} ${payInfo(order.payment).full}`
     + (order.bank ? ` · ${order.bank}` : "");
@@ -1212,6 +1249,7 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
             <span>ລວມ ({order.items.reduce((s,i)=>s+i.qty,0)})</span><span>{formatKip(order.total)}</span>
           </div>
           {order.discount > 0 && <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"var(--bad,#dc2626)",marginTop:3 }}><span>ສ່ວນຫຼຸດ</span><span>-{formatKip(order.discount)}</span></div>}
+          {dlvShop(order) > 0 && <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"#666",marginTop:3 }}><span>ຄ່າຈັດສົ່ງ</span><span>{formatKip(dlvShop(order))}</span></div>}
           <div style={{ display:"flex",justifyContent:"space-between",fontSize:18,fontWeight:700,marginTop:8,borderTop:"2px solid var(--bar,#1a1a2e)",paddingTop:8 }}>
             <span>ທັງໝົດ</span>
             <span style={{ color:isFOC?"var(--ok,#16a34a)":"var(--ink,#1a1a2e)" }}>{isFOC?"FOC ★":formatKip(net)}</span>
@@ -1222,6 +1260,7 @@ function ReceiptModal({ order, shopInfo, onClose, onSaveRemark }) {
               <div style={{ display:"flex",justifyContent:"space-between",fontSize:13,color:"var(--price,#7c3aed)" }}><span>ທອນ</span><span>{formatKip(order.received-net)}</span></div>
             </>
           )}
+          {dlvFee(order) > dlvShop(order) && <div style={{ display:"flex",justifyContent:"space-between",gap:8,fontSize:13,color:"#666",marginTop:6 }}><span>ຄ່າຈັດສົ່ງ (ຈ່າຍກັບຄົນສົ່ງ)</span><span>{formatKip(dlvFee(order))}</span></div>}
         </div>
         <div style={{ padding:"8px 18px 14px",textAlign:"center",fontSize:11,color:"#888",background:"var(--panel,#f9f6f0)",borderTop:"1px dashed #ddd" }}>{shopInfo.footer}</div>
         <div style={{ padding:"10px 16px 4px",background:"var(--panel,#f9f6f0)",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)"}}>
@@ -1337,7 +1376,7 @@ function qrMatrix(text) {
 
 // Turned towards the customer: their order on the left, the code on the right.
 // On a narrow screen the code comes first and the order stands under it.
-function QRModal({ items, subtotal, discount, amount, bank, onConfirm, onCancel }) {
+function QRModal({ items, subtotal, discount, delivery = 0, toDriver = 0, amount, bank, onConfirm, onCancel }) {
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => { const f = () => setWidth(window.innerWidth); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []);
   // Read from across the counter: as large as fits, one step down for a long order so more of it shows at once.
@@ -1370,9 +1409,11 @@ function QRModal({ items, subtotal, discount, amount, bank, onConfirm, onCancel 
         })}
       </div>
       <div style={{ borderTop:"2px solid var(--bar,#1a1a2e)",paddingTop:4,flexShrink:0 }}>
-        {discount > 0 && <div style={line}><span>ລວມ</span><span>{formatKip(subtotal)}</span></div>}
+        {(discount > 0 || delivery > 0) && <div style={line}><span>ລວມ</span><span>{formatKip(subtotal)}</span></div>}
         {discount > 0 && <div style={{ ...line,color:"var(--bad,#dc2626)" }}><span>ສ່ວນຫຼຸດ / Discount</span><span>-{formatKip(discount)}</span></div>}
+        {delivery > 0 && <div style={line}><span>ຄ່າຈັດສົ່ງ / Delivery</span><span>{formatKip(delivery)}</span></div>}
         <div style={{ ...line,alignItems:"baseline",fontSize:big+4,fontWeight:700,color:"var(--ink,#1a1a2e)" }}><span>ທັງໝົດ <span style={{ fontSize:small,fontWeight:500,color:"var(--mute,#6b7280)" }}>{count} ລາຍການ</span></span><span>{formatKip(amount)}</span></div>
+        {toDriver > 0 && <div style={{ ...line,fontSize:small }}><span>ຄ່າຈັດສົ່ງ ຈ່າຍກັບຄົນສົ່ງ / Pay driver</span><span style={{ whiteSpace:"nowrap" }}>{formatKip(toDriver)}</span></div>}
       </div>
     </div>
   );
@@ -1412,7 +1453,7 @@ function VoidModal({ order, shopInfo, onVoid, onClose }) {
     <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000 }}>
       <div role="dialog" style={{ background:"var(--card,#fff)",borderRadius:"calc(16px * var(--r,1))",padding:24,maxWidth:400,width:"90%",boxSizing:"border-box" }}>
         <div style={{ fontSize:16,fontWeight:700,marginBottom:4 }}>⚠️ ຍົກເລີກບິນ #{order.id.toUpperCase()}</div>
-        <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:14 }}>{fmtDT(order.date)} · {formatKip(order.total-(order.discount||0))}</div>
+        <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginBottom:14 }}>{fmtDT(order.date)} · {formatKip(billDue(order))}</div>
         <input value={reason} onChange={(e)=>setReason(e.target.value)} placeholder="ເຫດຜົນ: ຈ່າຍຜິດ, ສັ່ງຜິດ..."
           style={{ width:"100%",padding:"12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:14,boxSizing:"border-box",marginBottom:12 }} />
         <div style={{ display:"flex",flexDirection:"column",gap:8 }}>
@@ -1456,7 +1497,8 @@ function ShiftModal({ type, currentShift, lastClosed, sales, expenses = [], onSu
   const moves = tillMovesFor(expenses, currentShift?.id);
   const spent = sumMoves(moves, "spend");
   const dropped = sumMoves(moves, "drop");
-  const expected = (currentShift?.openingCash||0) + cashIn - spent - dropped;
+  const dv = dlvSums(shiftSales);
+  const expected = (currentShift?.openingCash||0) + cashIn - spent - dropped + dv.till;
   // Delivery is deliberately absent: the cashier is counting a drawer, and money
   // a platform will wire over next week is only noise at that moment.
   const rows = PAYMENTS.filter(m => !m.toTill && !m.free && !m.fee)
@@ -1548,6 +1590,7 @@ function ShiftModal({ type, currentShift, lastClosed, sales, expenses = [], onSu
             {line("+ 💵 ເງິນສົດ", formatKip(cashIn), { color:"var(--ok2,#15803d)" })}
             {spent>0 && line("− 💸 ຈ່າຍອອກ", formatKip(spent), { color:"var(--bad,#dc2626)" })}
             {dropped>0 && line("− 🏦 ເກັບເງິນ", formatKip(dropped), { color:"#2563eb" })}
+            <DeliveryLines d={dv} fmt={formatKip} />
             {rows.map(r => <div key={r.id}>{line(`${r.icon} ${r.full}`, formatKip(r.amt), { color:r.tint,borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:5,marginTop:5 })}</div>)}
             {banks.map(x => <div key={x.b}>{line(`└ ${x.b}`, formatKip(x.amt), { paddingLeft:10,fontSize:12,color:"var(--mute,#6b7280)" })}</div>)}
           </div>
@@ -1621,6 +1664,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const [received, setReceived] = useState("");
   const [discount, setDiscount] = useState(draft.discount || 0);
   const [note, setNote] = useState(draft.note || "");
+  const [dlv, setDlv] = useState({ ...NO_DLV, ...draft.dlv }); // delivery cost: amount, who the customer pays, how the driver gets it
   const [receipt, setReceipt] = useState(null);
   const [showCheckout, setShowCheckout] = useState(false);
   const [showQR, setShowQR] = useState(false);
@@ -1658,8 +1702,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 
   // Persist the in-progress order so it isn't lost on tab switch or refresh.
   useEffect(() => {
-    stor.set("orderDraft", { cart, discount, note, parkedId, parkedName });
-  }, [cart, discount, note, parkedId, parkedName]);
+    stor.set("orderDraft", { cart, discount, note, dlv, parkedId, parkedName });
+  }, [cart, discount, note, dlv, parkedId, parkedName]);
 
   const pickCat = (id) => { setCat(id); setGroup("all"); setSearch(""); setShowMore(MORE_CATS.includes(id)); };
   const channel = channelOf(cat);
@@ -1733,8 +1777,14 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 
   const subtotal = cart.reduce((s,c) => s + itemPrice(c) * c.qty, 0);
   const total = Math.max(0, subtotal - discount);
-  const change = payment==="cash" && received ? Number(received) - total : 0;
   const pay = payInfo(payment);
+  // Delivery cost: only on a paid shop bill. An app brings its own rider, and a free bill has nothing to add it to.
+  const canDeliver = !pay.fee && !pay.free;
+  const dFee = canDeliver && dlv.on ? Number(dlv.fee) || 0 : 0;
+  const shopFee = dlv.to==="shop" ? dFee : 0;
+  const dlvBad = dFee > 0 && (!dlv.to || dFee < 1000);
+  const due = total + shopFee;   // what the customer pays now; `total` stays the sale
+  const change = payment==="cash" && received ? Number(received) - due : 0;
   // A delivery platform keeps a cut of the bill: the customer still pays the full
   // total, and the shop banks the remainder when the platform settles.
   const fees = { ...FEE_CFG_DEFAULT, ...(feeCfg||{}) };
@@ -1743,7 +1793,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const payout = total - feeAmt;
 
   const clearCart = () => {
-    setCart([]); setDiscount(0); setReceived(""); setNote(""); setFocReason("");
+    setCart([]); setDiscount(0); setDlv(NO_DLV); setReceived(""); setNote(""); setFocReason("");
     setShowCheckout(false); setShowQR(false); setParkedId(null); setParkedName("");
     setPayment(null); setBank(BANKS[0]); setShowExtras(false); setShowCartMobile(false);
   };
@@ -1751,12 +1801,12 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   // Clearing is one tap beside "park", so offer the order back for a few seconds.
   const [undo, setUndo] = useState(null);
   const clearWithUndo = () => {
-    setUndo({ cart, discount, note, parkedId, parkedName });
+    setUndo({ cart, discount, note, dlv, parkedId, parkedName });
     clearCart();
   };
   const undoClear = () => {
     const parkedStill = parkedOrders.some(p => p.id === undo.parkedId) || String(undo.parkedId||"").startsWith(ORDER_TAG);
-    setCart(undo.cart); setDiscount(undo.discount); setNote(undo.note);
+    setCart(undo.cart); setDiscount(undo.discount); setNote(undo.note); setDlv(undo.dlv);
     setParkedId(parkedStill ? undo.parkedId : null); setParkedName(parkedStill ? undo.parkedName : "");
     setUndo(null);
   };
@@ -1790,7 +1840,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         <input type="number" placeholder="ໃສ່ຈຳນວນ" value={received} onChange={e=>setReceived(e.target.value)}
           style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box" }} />
         <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(70px,1fr))",gap:6,marginTop:6 }}>
-          {[["ພໍດີ", total], ...cashChoices(total).map(v => [v.toLocaleString("en-US"), v])].map(([label,v]) => {
+          {[["ພໍດີ", due], ...cashChoices(due).map(v => [v.toLocaleString("en-US"), v])].map(([label,v]) => {
             const on = received !== "" && Number(received) === v;
             return (
               <button key={label} onClick={()=>setReceived(String(v))} style={{
@@ -1815,8 +1865,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
             }}>🏦 {b}</button>
           ))}
         </div>
-        {BANK_QR[bank] && total > 0 && (
-          <button onClick={()=>setShowQR(true)} style={{ width:"100%",minHeight:48,marginTop:6,borderRadius:"calc(8px * var(--r,1))",border:"2px solid #2563eb",background:"var(--card,#fff)",color:"#1d4ed8",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>📲 ສະແດງ QR · {formatKip(total)}</button>
+        {BANK_QR[bank] && due > 0 && (
+          <button onClick={()=>setShowQR(true)} disabled={dlvBad} style={{ opacity:dlvBad?0.5:1,width:"100%",minHeight:48,marginTop:6,borderRadius:"calc(8px * var(--r,1))",border:"2px solid #2563eb",background:"var(--card,#fff)",color:"#1d4ed8",fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>📲 ສະແດງ QR · {formatKip(due)}</button>
         )}
       </div>
     )}
@@ -1873,7 +1923,37 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       );
     });
 
-  const cashShort = payment==="cash" && (received==="" || Number(received)<total);
+  // Who the customer pays decides the amount to collect, so it has to be chosen.
+  const dPick = (on) => ({ minHeight:48,padding:"5px 6px",borderRadius:"calc(8px * var(--r,1))",border:on?"2px solid var(--bar,#1a1a2e)":"1px solid var(--line2,#d1d5db)",background:on?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:on?"var(--gold,#f4d03f)":"var(--ink,#1a1a2e)",fontWeight:700,fontSize:13,lineHeight:1.3,cursor:"pointer",fontFamily:"inherit" });
+  const dGrid = (opts, cur, pick) => <div style={{ display:"grid",gridTemplateColumns:"1fr 1fr",gap:6 }}>{opts.map(([id,t,sub]) => <button key={id} type="button" aria-pressed={cur===id} onClick={()=>pick(id)} style={dPick(cur===id)}>{t}{sub && <div style={{ fontSize:12,fontWeight:500 }}>{sub}</div>}</button>)}</div>;
+  const dLab = (t) => <div style={{ fontSize:13,fontWeight:600,color:"var(--ink2,#374151)",margin:"8px 0 4px" }}>{t}</div>;
+  const deliveryBox = () => (
+    <div data-dlv="box" style={{ background:"var(--card,#fff)",border:"1px solid var(--line2,#d1d5db)",borderRadius:"calc(10px * var(--r,1))",padding:10,marginBottom:8 }}>
+      <div style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:8 }}>
+        <span style={{ fontSize:14,fontWeight:700 }}>🛵 ຄ່າຈັດສົ່ງ (₭)</span>
+        <button type="button" onClick={()=>setDlv(NO_DLV)} style={{ minHeight:40,padding:"0 10px",border:"none",background:"transparent",color:"var(--bad,#dc2626)",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit" }}>ເອົາອອກ</button>
+      </div>
+      <input aria-label="delivery cost" inputMode="numeric" value={dlv.fee?Number(dlv.fee).toLocaleString("en-US"):""} onChange={e=>setDlv({ ...dlv,fee:e.target.value.replace(/\D/g,"").replace(/^0+/,"").slice(0,8) })} placeholder="ໃສ່ຈຳນວນ"
+        style={{ width:"100%",padding:"9px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:16,fontWeight:700,boxSizing:"border-box" }} />
+      <div style={{ display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6,marginTop:6 }}>
+        {["20000","25000","30000","40000"].map(v => <button key={v} type="button" aria-pressed={dlv.fee===v} onClick={()=>setDlv({ ...dlv,fee:v })} style={{ ...dPick(dlv.fee===v),minHeight:44,padding:"4px 2px" }}>{Number(v).toLocaleString("en-US")}</button>)}
+      </div>
+      {dFee>0 && dFee<1000 && <div role="alert" style={{ fontSize:13,fontWeight:600,color:"var(--bad,#dc2626)",marginTop:6 }}>ຕ່ຳກວ່າ 1,000 ₭ — ລືມໃສ່ສູນບໍ?</div>}
+      {dFee>0 && <>
+        {dLab("ລູກຄ້າຈ່າຍຄ່າສົ່ງໃຫ້ໃຜ?")}
+        {dGrid([["shop","ຈ່າຍກັບຮ້ານ","ບວກໃສ່ຍອດທີ່ຈ່າຍ"],["driver","ຈ່າຍກັບຄົນສົ່ງ","ບໍ່ບວກໃສ່ຍອດ"]], dlv.to, to=>setDlv({ ...dlv,to }))}
+        {!dlv.to && <div role="alert" style={{ fontSize:13,fontWeight:600,color:"var(--bad,#dc2626)",marginTop:6 }}>ເລືອກກ່ອນ ຈຶ່ງຢືນຢັນໄດ້</div>}
+      </>}
+      {shopFee>0 && <>
+        {dLab("ຮ້ານເອົາເງິນໃຫ້ຄົນສົ່ງແນວໃດ?")}
+        {dGrid([["till","ເງິນສົດຈາກກະ"],["bank","ໂອນ"]], dlv.via, via=>setDlv({ ...dlv,via }))}
+        <div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginTop:6,lineHeight:1.5 }}>ບໍ່ນັບເປັນຍອດຂາຍ. ລະບົບຄິດໄລ່ໃນກະໃຫ້ແລ້ວ — ຢ່າບັນທຶກເປັນ ຈ່າຍອອກ ອີກ.</div>
+      </>}
+    </div>
+  );
+
+  const cashShort = payment==="cash" && (received==="" || Number(received)<due);
+  const addBtn = (t, onClick) => <button onClick={onClick} style={{ flex:1,width:"100%",minHeight:44,padding:"8px 4px",background:"transparent",color:"var(--ink2,#374151)",border:"1px dashed var(--faint,#9ca3af)",borderRadius:"calc(8px * var(--r,1))",fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,fontFamily:"inherit" }}>{t}</button>;
   const extrasOpen = showExtras || discount > 0 || note !== "";
   const cartFooter = () => (<>
     {cart.length>0 && !showCheckout && (
@@ -1893,21 +1973,27 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       <div style={{ padding:"12px 14px 8px",borderTop:"2px solid var(--bar,#1a1a2e)",background:"var(--panel,#f9f6f0)",overflowY:"auto",flexShrink:0,maxHeight:isMobile?"65vh":"72%" }}>
         {payPicker()}
         {payExtra()}
+        {canDeliver && dlv.on && deliveryBox()}
         {extrasOpen ? (<>
+          {canDeliver && !dlv.on && addBtn("＋ ຄ່າຈັດສົ່ງ", ()=>setDlv({ ...NO_DLV,on:true }))}
           <input type="number" placeholder="ສ່ວນຫຼຸດ (₭)" value={discount||""} onChange={e=>setDiscount(Number(e.target.value))}
             style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,marginBottom:6,boxSizing:"border-box" }} />
           <input placeholder="ໝາຍເຫດ..." value={note} onChange={e=>setNote(e.target.value)}
             style={{ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,marginBottom:8,boxSizing:"border-box" }} />
         </>) : (
-          <button onClick={()=>setShowExtras(true)} style={{ width:"100%",minHeight:44,padding:8,background:"transparent",color:"var(--ink2,#374151)",border:"1px dashed var(--faint,#9ca3af)",borderRadius:"calc(8px * var(--r,1))",fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,fontFamily:"inherit" }}>＋ ສ່ວນຫຼຸດ / ໝາຍເຫດ</button>
+          <div style={{ display:"flex",gap:6 }}>
+            {canDeliver && !dlv.on && addBtn("＋ ຄ່າຈັດສົ່ງ", ()=>setDlv({ ...NO_DLV,on:true }))}
+            {addBtn("＋ ສ່ວນຫຼຸດ / ໝາຍເຫດ", ()=>setShowExtras(true))}
+          </div>
         )}
+        {shopFee>0 && <div data-dlv="sum" style={{ display:"flex",justifyContent:"space-between",gap:8,fontSize:13,color:"var(--mute,#6b7280)",marginBottom:3 }}><span>ສິນຄ້າ {formatKip(total)}</span><span>+ ຄ່າສົ່ງ {formatKip(shopFee)}</span></div>}
         <div style={{ display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:18,marginBottom:8 }}>
           <span>ທັງໝົດ</span>
-          <span style={{ color:pay.free?"var(--ok,#16a34a)":"var(--price,#7c3aed)" }}>{pay.free?"FOC ★":formatKip(total)}</span>
+          <span style={{ color:pay.free?"var(--ok,#16a34a)":"var(--price,#7c3aed)" }}>{pay.free?"FOC ★":formatKip(due)}</span>
         </div>
         {/* The button names the method: transfer is pre-selected, so a cash sale must be easy to spot. */}
-        <button onClick={checkout} disabled={cashShort}
-          style={{ width:"100%",padding:13,background:"var(--ok2,#15803d)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort?0.5:1 }}>
+        <button onClick={checkout} disabled={cashShort||dlvBad}
+          style={{ width:"100%",padding:13,background:"var(--ok2,#15803d)",color:"#fff",border:"none",borderRadius:"calc(10px * var(--r,1))",fontWeight:700,fontSize:15,cursor:"pointer",opacity:cashShort||dlvBad?0.5:1 }}>
           {pay.free?"🎁 ຢືນຢັນ FOC":`✅ ຢືນຢັນ · ${pay.icon} ${pay.lao}${pay.bank?` ${bank}`:""}`}
         </button>
         <button onClick={()=>setShowCheckout(false)} style={{ width:"100%",minHeight:40,padding:8,background:"transparent",color:"#4b5563",border:"none",fontSize:13,cursor:"pointer" }}>← ກັບໄປ</button>
@@ -1917,7 +2003,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
 
   const finalize = (pmtOverride) => {
     const p = pmtOverride || payment;
-    if (cart.length === 0) return;
+    if (cart.length === 0 || dlvBad) return;
     const order = {
       id: genId(), date: new Date().toISOString(),
       items: cart.map(({ image, ...c }) => c), total: subtotal, discount, payment: p, // never store menu photos in a bill
@@ -1929,6 +2015,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       feePct: payInfo(p).fee ? (Number(fees[p]) || 0) : null,
       cashier, shiftId: currentShift?.id, voided: false,
       parkedName: parkedName || null,
+      deliveryFee: dFee || null, deliveryPaid: dFee ? (dlv.to==="shop" ? dlv.via : "driver") : null,
     };
     onSale(order);
     // Paying an order: the order now points at this bill, and holds what was really sold.
@@ -1949,7 +2036,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const parkOrder = (name) => {
     const parked = {
       id: parkedId || genId(),
-      name, items: cart, discount, note,
+      name, items: cart, discount, note, dlv,
       parkedAt: new Date().toISOString(),
       cashier,
     };
@@ -1965,6 +2052,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     setCart(parked.items);
     setDiscount(parked.discount || 0);
     setNote(parked.note || "");
+    setDlv({ ...NO_DLV, ...parked.dlv });
     setParkedId(parked.id);
     setParkedName(parked.name);
     setShowParkedList(false);
@@ -1982,6 +2070,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     clearCart(); setUndo(null);
     setCart(o.items.map(i => { const m = menu.find(x => String(x.id) === String(i.id)); return { cat:"custom", emoji:"🎁", ...(m||{}), id:m?m.id:i.id, name:i.name, nameLao:i.nameLao, price:i.price, qty:i.qty, addons:[], ...(i.custom?{ custom:true }:{}) }; }));
     setParkedId(ORDER_TAG + o.id); setParkedName(ordName(o));   // the number only: bills are in the open tables
+    if (o.how !== "pickup") setDlv({ ...NO_DLV,on:true });   // going out: offer the delivery cost
     pickChannel(CHANNELS[0]); setShowOrders(false); setShowCheckout(true); if (isMobile) setShowCartMobile(true);
   };
   const today = localDay(new Date());
@@ -2247,7 +2336,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
         onRemove={()=>{ setCart(prev=>prev.filter(c=>c.id!==customItem.id)); setCustomItem(null); }} />}
       {addonItem && <AddonModal item={addonItem} addons={addons} onConfirm={(a, sw) => { addToCart(addonItem, a, sw); setAddonItem(null); }} onCancel={()=>setAddonItem(null)} />}
       {showParkModal && <ParkModal onConfirm={parkOrder} onCancel={()=>setShowParkModal(false)} />}
-      {showQR && <QRModal items={cart} subtotal={subtotal} discount={discount} amount={total} bank={bank} onConfirm={()=>finalize("transfer")} onCancel={()=>setShowQR(false)} />}
+      {showQR && <QRModal items={cart} subtotal={subtotal} discount={discount} delivery={shopFee} toDriver={dFee-shopFee} amount={due} bank={bank} onConfirm={()=>finalize("transfer")} onCancel={()=>setShowQR(false)} />}
       {receipt && <ReceiptModal order={receipt} shopInfo={shopInfo} onClose={()=>setReceipt(null)} onSaveRemark={(o)=>{ setReceipt(o); onUpdateSale && onUpdateSale(o); }} />}
     </div>
   );
@@ -4013,6 +4102,7 @@ function SalesHistoryView({ sales, setSales, shopInfo, role, byWho = "" }) {
                   {s.items.map(it=>`${it.emoji}${it.name}×${it.qty}${(it.addons||[]).length>0?` (+${it.addons.length})`:""}`).join(" · ")}
                 </div>
                 {s.note&&<div style={{ fontSize:11,color:"var(--ink2,#374151)",fontWeight:600,whiteSpace:"pre-wrap",wordBreak:"break-word" }}>📝 {s.note}</div>}
+                {dlvFee(s)>0&&<div data-dlv="bill" style={{ fontSize:12,color:"var(--ink2,#374151)" }}>🛵 ຄ່າຈັດສົ່ງ {formatKip(dlvFee(s))} · {dlvShop(s)?<>ຈ່າຍກັບຮ້ານ, ລູກຄ້າຈ່າຍລວມ <b>{formatKip(billDue(s))}</b></>:"ຈ່າຍກັບຄົນສົ່ງ"}</div>}
                 {s.voidReason&&<div style={{ fontSize:11,color:"var(--bad,#dc2626)" }}>🚫 ເຫດຜົນ: {s.voidReason}</div>}
               </div>
               <div style={{ textAlign:"right",flexShrink:0 }}>
@@ -4765,8 +4855,9 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
     const moves=movesFor(sh.id);
     const out=sumMoves(moves,"spend")+sumMoves(moves,"drop");
     const cashIn=PAYMENTS.filter(m=>m.toTill).reduce((a,m)=>a+byPay(m.id),0);
+    const dv=dlvSums(ss);
     return {
-      ss, tiles, banks, dl, moves, out, cashIn,
+      dv, ss, tiles, banks, dl, moves, out, cashIn,
       total: tiles.reduce((a,t)=>a+t.amt,0),
       // What the shop actually took in: everything except the delivery apps,
       // which have not paid yet. Kept apart from `total` so no screen has to
@@ -4774,7 +4865,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
       received: tiles.filter(t=>!t.fee).reduce((a,t)=>a+t.amt,0),
       dlPayout: dl.reduce((a,x)=>a+x.payout,0),
       fee: dl.reduce((a,x)=>a+(x.gross-x.payout),0),
-      expected: (sh.openingCash||0)+cashIn-out,
+      expected: (sh.openingCash||0)+cashIn-out+dv.till,
     };
   };
 
@@ -4866,6 +4957,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                     <span>− 💸 ເງິນອອກຈາກກະ</span><span>−{formatKip(m.out)}</span>
                   </div>
                 )}
+                <DeliveryLines d={m.dv} fmt={formatKip} />
                 <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:6,marginTop:4,fontWeight:700 }}>
                   <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"var(--ok,#16a34a)" }}>{KO(m.expected)}</span>
                 </div>
@@ -5049,6 +5141,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                     })}
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3,color:"var(--bad,#dc2626)" }}><span>ລວມເງິນອອກ</span><span>−{KS(sh,shOut)}</span></div>
                   </>)}
+                  <DeliveryLines d={m.dv} fmt={(v)=>KS(sh,v)} />
                   {sh.closedAt&&<>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>ຄາດວ່າ</span><span>{KS(sh,sh.expectedCash||0)}</span></div>
                     <div style={{ display:"flex",justifyContent:"space-between",marginBottom:3 }}><span>{leftAtClose(sh)!=null?LEFT_MARK:"ນັບໄດ້"}</span><span style={{ fontWeight:700 }}>{KS(sh,sh.closingCash)}</span></div>

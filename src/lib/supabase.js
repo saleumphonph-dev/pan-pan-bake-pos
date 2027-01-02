@@ -27,6 +27,8 @@ export async function syncOrder(order) {
       parked_name: order.parkedName?? null,
       bank:        order.bank       ?? null,
       fee_pct:     order.feePct     ?? null,
+      delivery_fee:  order.deliveryFee  ?? null,
+      delivery_paid: order.deliveryPaid ?? null,
       deleted:     order.deleted    ?? false,
       updated_at:  new Date().toISOString(),
     });
@@ -139,6 +141,8 @@ export async function fetchSalesSince(since) {
       parkedName: r.parked_name,
       bank:       r.bank ?? null,
       feePct:     r.fee_pct == null ? null : Number(r.fee_pct),
+      deliveryFee:  r.delivery_fee == null ? null : Number(r.delivery_fee),
+      deliveryPaid: r.delivery_paid ?? null,
       deleted:    r.deleted ?? false,
     })),
   };
