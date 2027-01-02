@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-7";
+const BUILD_VERSION = "2027.01.02-8";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -5673,6 +5673,10 @@ function PosApp() {
   // oversized and push the slim copy once.
   //   Gated on menuInSync so we never push a stale local menu over a newer cloud
   //   one: the push stamps a fresh timestamp, which would win and lose real edits.
+  //   Only push when a photo really gets smaller. A detailed photo can stay over the
+  //   limit however often it is redone, and every device that opened the app then
+  //   saved the unchanged menu again: everyone re-downloaded it, and a price edit
+  //   made meanwhile on another device was refused as out of date.
   const compacted = useRef(false);
   useEffect(() => {
     if (compacted.current || !role || !menuInSync) return;
@@ -5682,8 +5686,10 @@ function PosApp() {
     compacted.current = true;
     (async () => {
       const shrunk = new Map();
-      for (const m of big) shrunk.set(m.id, await shrinkImage(m.image));
-      setMenuSync(menu.map(m => shrunk.has(m.id) ? { ...m, image: shrunk.get(m.id) } : m));
+      for (const m of big) { const s = await shrinkImage(m.image); if (s.length < m.image.length * 0.9) shrunk.set(m.image, s); }
+      if (!shrunk.size) return;
+      // Start from the menu as it is now, in case it was edited while the photos were redone.
+      setMenuSync(stor.get("menu", menu).map(m => shrunk.has(m.image) ? { ...m, image: shrunk.get(m.image) } : m));
     })();
   }, [menu, role, menuInSync]);
 
