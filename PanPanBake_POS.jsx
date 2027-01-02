@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-9";
+const BUILD_VERSION = "2027.01.02-10";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -267,7 +267,7 @@ const sumMoves = (moves, kind) =>
 // straight from localStorage, which is this device's source of truth and holds
 // everything even when the cloud is unreachable.
 const BACKUP_KEYS = ["sales","shifts","expenses","staff","attendance","recipes",
-                     "menu","categories","addons","shopInfo","staffCfg","costCfg","feeCfg","parked"];
+                     "menu","categories","addons","shopInfo","staffCfg","costCfg","feeCfg","parked","orders"];
 
 function saveFile(filename, text, mime) {
   try {
@@ -1602,7 +1602,7 @@ function ParkModal({ onConfirm, onCancel }) {
 // ============================================================
 // POS VIEW with parked orders & add-ons
 // ============================================================
-function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift, cashier, qrImage, shopInfo, parkedOrders, setParkedOrders, mode, feeCfg, onOpenShift }) {
+function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift, cashier, qrImage, shopInfo, parkedOrders, setParkedOrders, mode, feeCfg, onOpenShift, orders }) {
   const isMobile = mode === "phone";
   const { look, setLook } = useContext(Look);
   const plain = look === "classic", pro = look === "pro";
@@ -1665,6 +1665,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
   const channel = channelOf(cat);
   const pickChannel = (c) => pickCat(c.cats ? c.cats[0] : categories[0]?.id || "bakery");
   const [showMore, setShowMore] = useState(false);   // the rarely used shop tabs
+  const [showOrders, setShowOrders] = useState(false); // customer orders instead of the menu
   const moreEnd = useRef(null);                      // bring the opened tabs into view, once
   useEffect(() => { if (showMore) moreEnd.current?.scrollIntoView({ inline:"end",block:"nearest" }); }, [showMore]);
   const [mixItem, setMixItem] = useState(null);      // item refused because its price list differs
@@ -1754,7 +1755,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     clearCart();
   };
   const undoClear = () => {
-    const parkedStill = parkedOrders.some(p => p.id === undo.parkedId);
+    const parkedStill = parkedOrders.some(p => p.id === undo.parkedId) || String(undo.parkedId||"").startsWith(ORDER_TAG);
     setCart(undo.cart); setDiscount(undo.discount); setNote(undo.note);
     setParkedId(parkedStill ? undo.parkedId : null); setParkedName(parkedStill ? undo.parkedName : "");
     setUndo(null);
@@ -1930,6 +1931,8 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       parkedName: parkedName || null,
     };
     onSale(order);
+    // Paying an order: the order now points at this bill, and holds what was really sold.
+    if (String(parkedId||"").startsWith(ORDER_TAG)) orders.save(parkedId.slice(ORDER_TAG.length), "order", { saleId:order.id, items:order.items.map(i => ({ id:String(i.id), name:loafName(i.name), nameLao:loafName(i.nameLao), price:itemPrice(i), qty:i.qty, ...(i.custom?{ custom:true }:{}) })) });
     if (channel.cats) pickChannel(CHANNELS[0]);   // the next customer is usually at the counter
     playSaleSound(); // 🔔 chime on a completed sale
     setReceipt(order);
@@ -1950,7 +1953,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
       parkedAt: new Date().toISOString(),
       cashier,
     };
-    const updated = parkedId
+    const updated = parkedOrders.some(p => p.id === parkedId)
       ? parkedOrders.map(p => p.id === parkedId ? parked : p)
       : [...parkedOrders, parked];
     setParkedOrders(updated);
@@ -1974,11 +1977,33 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     setParkedOrders(parkedOrders.filter(p => p.id !== id));
   };
 
+  const payOrder = (o) => {
+    if (cart.length > 0) { alert("ໃນກະຕ່າມີລາຍການຄ້າງຢູ່ — ຊຳລະ, ພັກໄວ້ ຫຼື ລ້າງກ່ອນ ແລ້ວຄ່ອຍຮັບເງິນອໍເດີ້"); return; }
+    clearCart(); setUndo(null);
+    setCart(o.items.map(i => { const m = menu.find(x => String(x.id) === String(i.id)); return { cat:"custom", emoji:"🎁", ...(m||{}), id:m?m.id:i.id, name:i.name, nameLao:i.nameLao, price:i.price, qty:i.qty, addons:[], ...(i.custom?{ custom:true }:{}) }; }));
+    setParkedId(ORDER_TAG + o.id); setParkedName(ordName(o));   // the number only: bills are in the open tables
+    pickChannel(CHANNELS[0]); setShowOrders(false); setShowCheckout(true); if (isMobile) setShowCartMobile(true);
+  };
+  const today = localDay(new Date());
+  const dueNow = orders.ready ? orders.docs.filter(d => d.kind==="order" && !d.data.cancelled && !d.data.doneAt && d.data.date <= today).length : 0;
+  const channelTabs = (
+    <div role="tablist" style={{ display:"flex",boxSizing:"border-box",width:mode==="desktop"?"auto":"100%",background:"rgba(0,0,0,0.3)",borderRadius:"calc(12px * var(--r,1))",padding:3,gap:mode==="phone"?0:3,flexShrink:0 }}>
+      {[...CHANNELS, ORDER_TAB].map(c => { const isOrders = c.id==="orders", on = isOrders ? showOrders : !showOrders && c.id===channel.id; return (
+        <button key={c.id} role="tab" aria-selected={on} onClick={()=>{ setShowOrders(isOrders); if (!isOrders && (!showOrders || c.id!==channel.id)) pickChannel(c); }} style={{
+          flex:mode==="desktop"?"none":mode==="phone"?"1 1 auto":1,minHeight:44,padding:mode==="phone"?"0 5px":"0 12px",borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",
+          background:on?(c.on||"var(--hi,#f4d03f)"):"transparent",color:on?"var(--ink,#1a1a2e)":"#f3f4f6",fontWeight:700,fontSize:mode==="phone"?13:14
+        }}>{mode==="phone" ? noEmoji(c.label) : <Lab n={c.id==="shop"?"store":c.id==="panda"?"foodpanda":isOrders?"calendar":"eget"} t={c.label} />}{isOrders && dueNow>0 && <span style={{ marginLeft:5,display:"inline-block",minWidth:20,padding:"0 5px",boxSizing:"border-box",borderRadius:10,background:"var(--bad,#dc2626)",color:"#fff",fontSize:12,lineHeight:"20px",textAlign:"center" }}>{dueNow}</span>}</button>
+      ); })}
+    </div>
+  );
+  if (showOrders) return <OrdersView api={orders} tabs={channelTabs} menu={menu} sales={orders.sales} canPay={!!currentShift} onPay={payOrder} mode={mode} />;
+
   if (!currentShift) return (
     <div style={{ display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",background:"var(--page,#f0ece4)",fontFamily:"var(--font,'Noto Sans Lao',sans-serif)",flexDirection:"column",gap:12 }}>
       <div style={{ fontSize:60 }}>🌅</div>
       <div style={{ fontSize:18,fontWeight:700 }}>ກະຍັງບໍ່ໄດ້ເປີດ</div>
       <button onClick={onOpenShift} style={{ padding:"16px 40px",marginTop:6,background:"var(--ok,#16a34a)",color:"#fff",border:"none",borderRadius:"calc(12px * var(--r,1))",fontWeight:700,fontSize:18,cursor:"pointer",fontFamily:"inherit" }}>🌅 ເປີດກະ</button>
+      <button onClick={()=>setShowOrders(true)} style={{ padding:"12px 28px",background:"var(--card,#fff)",color:"var(--ink2,#374151)",border:"1px solid var(--line2,#d1d5db)",borderRadius:"calc(12px * var(--r,1))",fontWeight:700,fontSize:16,cursor:"pointer",fontFamily:"inherit" }}>📅 ອໍເດີ້{dueNow>0 && ` (${dueNow})`}</button>
     </div>
   );
 
@@ -2067,14 +2092,7 @@ function POSView({ menu, categories, addons, onSale, onUpdateSale, currentShift,
     <div style={{ display:"flex",width:"100%",height:"100vh",fontFamily:"var(--font,'Noto Sans Lao','Segoe UI',sans-serif)",background:"var(--page,#f0ece4)",overflow:"hidden" }}>
       <div style={{ flex:1,minWidth:0,display:"flex",flexDirection:"column",overflowY:rail?"hidden":"auto" }}>
         <div style={{ padding:"10px 10px 8px",background:channel.bar,display:"flex",gap:8,alignItems:"center",flexWrap:mode==="desktop"?"nowrap":"wrap",flexShrink:0 }}>
-          <div role="tablist" style={{ display:"flex",boxSizing:"border-box",width:mode==="desktop"?"auto":"100%",background:"rgba(0,0,0,0.3)",borderRadius:"calc(12px * var(--r,1))",padding:3,gap:3,flexShrink:0 }}>
-            {CHANNELS.map(c => { const on = c.id===channel.id; return (
-              <button key={c.id} role="tab" aria-selected={on} onClick={()=>pickChannel(c)} style={{
-                flex:mode==="desktop"?"none":1,minHeight:44,padding:"0 12px",borderRadius:"calc(10px * var(--r,1))",border:"none",cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit",
-                background:on?c.on:"transparent",color:on?"var(--ink,#1a1a2e)":"#f3f4f6",fontWeight:700,fontSize:14
-              }}><Lab n={c.id==="shop"?"store":c.id==="panda"?"foodpanda":"eget"} t={c.label} /></button>
-            ); })}
-          </div>
+          {channelTabs}
           <input placeholder={plain?"🔍 ຄົ້ນຫາ...":"ຄົ້ນຫາ..."} value={search} onChange={e=>setSearch(e.target.value)}
             style={{ flex:1,minWidth:0,height:48,padding:"0 14px",borderRadius:"calc(10px * var(--r,1))",border:"none",background:"rgba(255,255,255,0.15)",color:"#fff",fontSize:14,outline:"none" }} />
           {isMobile && (
@@ -5282,7 +5300,9 @@ const scramble = async (pin, salt) => {
   const b = await crypto.subtle.deriveBits({ name:"PBKDF2", hash:"SHA-256", salt:e.encode(salt), iterations:200000 }, k, 256);
   return Array.from(new Uint8Array(b), x => x.toString(16).padStart(2,"0")).join("");
 };
-const rememberPin = async (who, pin) => { try {
+const rememberPin = async (who, pin) => {
+  posRpc("pos_order_key", { p_id:who.id, p_pin:pin }).then(x => { if (x?.ok) keepOrderKey(who.id, x.key); });   // the same PIN opens the customer orders
+  try {
   const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
   const hash = await scramble(pin, salt);
   stor.set("offlinePins", { ...stor.get("offlinePins", {}), [who.id]:{ salt, hash, name:who.name, role:who.role } });
@@ -5496,6 +5516,429 @@ function OwnerInline({ owners, me, onOk }) {
   </>;
 }
 
+// ============================================================
+// CUSTOMER ORDERS (ອໍເດີ້)
+// Orders taken ahead, what is in the shop now, and what to bake. They hold names and
+// phone numbers, so they never touch the open tables: the database hands them only to a
+// device that has a key made with a staff PIN.
+// Three kinds of record share one list: an order, a baking round ("bake") and the last
+// hand count of one product ("count").
+// ============================================================
+const ORDER_FROM = [["page","Page"],["fb","Facebook"],["wa","WhatsApp"],["tel","ໂທ"],["shop","ໜ້າຮ້ານ"]];
+const ORDER_HOW = [["pickup","ມາຮັບເອງ"],["city","ສົ່ງໃນເມືອງ"],["courier","ຝາກຂົນສົ່ງ"]];
+const ORDER_TAG = "ord:";   // a cart that belongs to an order carries this in front of the order id
+const ORDER_TAB = { id:"orders", label:"📅 ອໍເດີ້" };
+const dayPlus = (d, n) => { const x = new Date(d+"T00:00:00"); x.setDate(x.getDate()+n); return localDay(x); };
+const shortDay = (d) => d ? d.split("-").reverse().slice(0,2).join("/") : "";
+const nearDay = (d) => { const t = localDay(new Date()); return d===t ? "ມື້ນີ້" : d===dayPlus(t,1) ? "ມື້ອື່ນ" : ""; };
+const ordTotal = (o) => (o.items||[]).reduce((a,i) => a + i.price*i.qty, 0);
+const ordName = (o) => `ອໍເດີ້${o.no ? ` #${o.no}` : ""}`;
+const loafName = (n) => String(n||"").trim();
+
+/** Everything the screen shows, worked out from the saved records and the bills.
+ *  In the shop now = last count + baked since − sold at the counter since − orders
+ *  handed over since. A bill that belongs to an order is not a counter sale: the loaf
+ *  leaves when the order does, which can be days after it was paid. */
+function orderBook(docs, sales, skipId) {
+  const today = localDay(new Date()), ms = (t) => Date.parse(t) || 0;
+  const bills = new Map(sales.map(s => [s.id, s]));
+  const orders = [], bakes = [], base = {};
+  docs.forEach(d => {
+    const x = { ...d.data, id:d.id, no:d.no };
+    if (d.kind === "order") {
+      const b = x.saleId ? bills.get(x.saleId) : null;
+      orders.push({ ...x, total:ordTotal(x), bill:b, paid:!!x.saleId && x.saleId !== x.voidedSale && !(b && (b.voided || b.deleted)), open:!x.cancelled && !x.doneAt });
+    } else if (d.kind === "bake") { if (!x.deleted) bakes.push(x); }
+    else if (x.itemId) base[x.itemId] = { qty:Number(x.qty)||0, at:ms(x.at) };
+  });
+  const have = {}, need = {}, plan = {};
+  bakes.filter(b => b.doneAt).sort((a,b) => ms(a.doneAt)-ms(b.doneAt)).forEach(b => (b.items||[]).forEach(i => { if (!base[i.id]) base[i.id] = { qty:0, at:ms(b.doneAt)-1 }; }));
+  Object.entries(base).forEach(([id,b]) => { have[id] = b.qty; });
+  const move = (items, t, sign) => (items||[]).forEach(i => { const id = String(i.id); if (base[id] && t > base[id].at) have[id] += sign*(Number(i.qty)||0); });
+  const linked = new Set(orders.map(o => o.saleId).filter(Boolean));
+  const from = Math.min(...Object.values(base).map(b => b.at));
+  sales.forEach(s => { if (!s.voided && !s.deleted && !linked.has(s.id) && ms(s.date) > from) move(s.items, ms(s.date), -1); });
+  bakes.forEach(b => { if (b.doneAt) move(b.items, ms(b.doneAt), 1); });
+  orders.forEach(o => { if (!o.cancelled && o.doneAt) move(o.items, ms(o.doneAt), -1); });
+  const add = (to, items, d) => (items||[]).forEach(i => { const m = to[i.id] = to[i.id] || {}; m[d] = (m[d]||0) + (Number(i.qty)||0); });
+  orders.forEach(o => { if (o.open && o.id !== skipId) add(need, o.items.filter(i => !i.custom), o.date < today ? today : o.date); });
+  // A round whose day has passed without "baked" is not bread anyone can count on.
+  bakes.forEach(b => { if (!b.doneAt && b.date >= today) add(plan, b.items, b.date); });
+  const of = (id) => {
+    const n = need[id]||{}, p = plan[id]||{}, sum = (m) => Object.values(m).reduce((a,v) => a+v, 0);
+    let bal = Math.max(0, have[id]||0), low = null;
+    const days = [...new Set([today, ...Object.keys(n), ...Object.keys(p)])].sort().map(d => {
+      bal += (p[d]||0) - (n[d]||0);
+      if (bal < 0 && !low) low = d;
+      return { d, need:n[d]||0, plan:p[d]||0, bal };
+    });
+    const worst = Math.min(...days.map(x => x.bal));
+    // Free on a day: what is left then, without taking bread a later order needs.
+    const free = (d) => { const day = d && d > today ? d : today, at = days.filter(x => x.d <= day).pop().bal; return Math.min(at, ...days.filter(x => x.d > day).map(x => x.bal)); };
+    return { counted:id in base, have:Math.max(0, have[id]||0), off:(have[id]||0) < 0, need:sum(n), plan:sum(p), left:bal, short:Math.max(0,-worst), shortBy:low, days, free };
+  };
+  return { orders, bakes, of, today, touched:[...new Set([...Object.keys(need), ...Object.keys(plan), ...Object.keys(have).filter(id => have[id] > 0)])], linked };
+}
+
+/** Products the stock list always shows: the sourdough loaves. */
+const loafMenu = (menu) => menu.filter(m => m.cat === "bakery" && !m.hidden && menuGroup(m) === "sourdough");
+
+// Each change is kept on the device until the database confirms it, so an order taken
+// without internet is never lost; it gets its number once it is sent.
+function useOrders(session, sales) {
+  const id = session?.id;
+  const [docs, setDocs] = useState(() => stor.get("orders", []));
+  const [wait, setWait] = useState(() => stor.get("ordersWait", []));
+  const [key, setKey] = useState(() => stor.get("orderKeys", {})[id] || null);
+  const [why, setWhy] = useState("");
+  const busy = useRef(false), again = useRef(false);
+  useEffect(() => { const f = () => setKey(stor.get("orderKeys", {})[id] || null); f(); window.addEventListener("ppb-order-key", f); return () => window.removeEventListener("ppb-order-key", f); }, [id]);
+  const sync = useCallback(async () => {
+    if (!key) return;
+    if (busy.current) { again.current = true; return; }
+    busy.current = true;
+    try {
+      const mine = stor.get("ordersWait", []).slice(0, 100), had = stor.get("orders", []);
+      const x = await posRpc("pos_orders", { p_key:key, p_since:had.reduce((a,d) => Math.max(a, d.rev), 0), p_push:mine.map(({ id, kind, patch }) => ({ id, kind, patch })) });
+      if (!x?.ok) {
+        setWhy(x?.why || "server");
+        if (x?.why === "key") { const k = stor.get("orderKeys", {}); delete k[id]; stor.set("orderKeys", k); setKey(null); }
+        return;
+      }
+      setWhy("");
+      if (x.rows.length) { const m = new Map(had.map(d => [d.id, d])); x.rows.forEach(d => m.set(d.id, d)); const u = [...m.values()]; stor.set("orders", u); setDocs(u); }
+      if (mine.length) { const sent = new Set(mine.map(w => w.n)), u = stor.get("ordersWait", []).filter(w => !sent.has(w.n)); stor.set("ordersWait", u); setWait(u); if (u.length) again.current = true; }
+      if (x.bad?.length) alert("⚠️ ບໍ່ໄດ້ບັນທຶກ ອໍເດີ້ ບາງລາຍການ — ຂໍ້ມູນຍາວເກີນໄປ");
+    } finally { busy.current = false; if (again.current) { again.current = false; setTimeout(sync, 50); } }
+  }, [key, id]);
+  useEffect(() => {
+    if (!key) return;
+    sync();
+    const t = setInterval(() => { if (!document.hidden) sync(); }, 20000), f = () => { if (!document.hidden) sync(); };
+    document.addEventListener("visibilitychange", f); window.addEventListener("online", f);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", f); window.removeEventListener("online", f); };
+  }, [sync, key]);
+  const save = (docId, kind, patch) => {
+    const u = [...stor.get("ordersWait", []), { n:genId(), id:docId, kind, patch }];
+    if (!stor.set("ordersWait", u)) { alert("⚠️ ເຄື່ອງນີ້ເຕັມ — ບໍ່ໄດ້ບັນທຶກ"); return false; }
+    setWait(u); setTimeout(sync, 0); return true;
+  };
+  const shown = new Map(docs.map(d => [d.id, d]));
+  wait.forEach(w => { const d = shown.get(w.id) || { id:w.id, kind:w.kind, no:null, data:{} }; shown.set(w.id, { ...d, data:{ ...d.data, ...w.patch } }); });
+  // A cancelled bill is noted on the order itself, so devices without that bill show it as unpaid too.
+  useEffect(() => {
+    if (!key) return;
+    const gone = new Set(sales.filter(s => s.voided || s.deleted).map(s => s.id));
+    shown.forEach(d => { if (d.kind === "order" && d.data.saleId && d.data.saleId !== d.data.voidedSale && gone.has(d.data.saleId)) save(d.id, "order", { voidedSale:d.data.saleId }); });
+  }, [sales, docs, wait, key]);
+  const unlock = async (pin) => { const x = await posRpc("pos_order_key", { p_id:id, p_pin:pin }); if (x?.ok) keepOrderKey(id, x.key); return x || { ok:false, why:"server" }; };
+  return { docs:[...shown.values()], waiting:wait.length, why, ready:!!key, sync, save, unlock };
+}
+const keepOrderKey = (id, key) => { stor.set("orderKeys", { ...stor.get("orderKeys", {}), [id]:key }); window.dispatchEvent(new Event("ppb-order-key")); };
+
+const oBtn = (bg, fg, more) => ({ minHeight:44,padding:"0 14px",borderRadius:"calc(10px * var(--r,1))",border:"none",background:bg,color:fg,fontWeight:700,fontSize:14,cursor:"pointer",fontFamily:"inherit",...more });
+const oLine = (more) => oBtn("var(--card,#fff)", "var(--ink2,#374151)", { border:"1px solid var(--line2,#d1d5db)", ...more });
+const oPick = (on) => on ? oBtn("var(--bar,#1a1a2e)", "var(--gold,#f4d03f)") : oLine({ fontWeight:600 });
+const oField = { width:"100%",height:48,padding:"0 12px",borderRadius:"calc(10px * var(--r,1))",border:"1px solid var(--line2,#d1d5db)",fontSize:16,boxSizing:"border-box",fontFamily:"inherit",background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)" };
+const oCard = { background:"var(--card,#fff)",border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(12px * var(--r,1))" };
+
+function Stepper({ qty, onChange, name }) {
+  const b = { width:44,height:44,border:"none",background:"var(--soft,#f3f4f6)",color:"var(--ink,#1a1a2e)",fontSize:22,fontWeight:700,cursor:"pointer",borderRadius:"calc(10px * var(--r,1))",flexShrink:0 };
+  return (
+    <span style={{ display:"inline-flex",alignItems:"center",gap:4,flexShrink:0 }}>
+      <button type="button" aria-label={`${name} −`} onClick={()=>onChange(Math.max(0,qty-1))} style={b}>−</button>
+      <input aria-label={name} inputMode="numeric" value={qty} onFocus={e=>e.target.select()} onChange={e=>onChange(Math.min(9999,Number(e.target.value.replace(/\D/g,""))||0))} style={{ width:48,height:44,textAlign:"center",fontSize:18,fontWeight:700,border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(8px * var(--r,1))",boxSizing:"border-box",fontFamily:"inherit",color:"var(--ink,#1a1a2e)",background:"var(--card,#fff)" }} />
+      <button type="button" aria-label={`${name} +`} onClick={()=>onChange(qty+1)} style={b}>+</button>
+    </span>
+  );
+}
+
+function OrderSheet({ title, onClose, children, foot, max = 560 }) {
+  return (
+    <div style={{ position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000,padding:10,boxSizing:"border-box" }}>
+      <div role="dialog" aria-label={title} style={{ background:"var(--card,#fff)",color:"var(--ink,#1a1a2e)",borderRadius:"calc(16px * var(--r,1))",maxWidth:max,width:"100%",maxHeight:"96vh",display:"flex",flexDirection:"column",boxSizing:"border-box",overflow:"hidden" }}>
+        <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",padding:"10px 10px 10px 18px",borderBottom:"1px solid var(--line,#e5e7eb)",flexShrink:0 }}>
+          <div style={{ fontSize:19,fontWeight:700 }}>{title}</div>
+          <button aria-label="close" onClick={onClose} style={oBtn("var(--soft,#f3f4f6)","var(--ink2,#374151)",{ width:44,padding:0,fontSize:18 })}>✕</button>
+        </div>
+        <div style={{ overflowY:"auto",padding:"14px 18px",flex:1,minHeight:0 }}>{children}</div>
+        {foot && <div style={{ padding:"12px 18px",borderTop:"1px solid var(--line,#e5e7eb)",flexShrink:0,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap" }}>{foot}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** Quantities per product, with the sourdough loaves ready and a search for the rest. */
+function ItemPicker({ menu, items, setItems, hint, prices }) {
+  const [q, setQ] = useState("");
+  const t = q.trim().toLowerCase();
+  const loaves = loafMenu(menu), qtyOf = (id) => items.find(i => i.id === id)?.qty || 0;
+  const set = (m, qty) => setItems(qty <= 0 ? items.filter(i => i.id !== String(m.id)) : items.some(i => i.id === String(m.id)) ? items.map(i => i.id === String(m.id) ? { ...i, qty } : i)
+    : [...items, { id:String(m.id), name:loafName(m.name), nameLao:loafName(m.nameLao), price:Number(m.price)||0, qty, ...(m.custom?{ custom:true }:{}) }]);
+  const found = t ? menu.filter(m => !m.hidden && !PRICED_ELSEWHERE.includes(m.cat) && !loaves.includes(m) && `${m.name||""} ${m.nameLao||""}`.toLowerCase().includes(t)).slice(0, 12) : [];
+  const others = items.filter(i => !loaves.some(m => String(m.id) === i.id) && !found.some(m => String(m.id) === i.id));
+  const row = (m) => { const id = String(m.id), qty = qtyOf(id), kept = items.find(i => i.id === id), h = hint?.(id, qty); return (
+    <div key={id} data-item={id} style={{ display:"flex",alignItems:"center",gap:10,padding:"6px 0",borderBottom:"1px solid var(--soft,#f3f4f6)" }}>
+      <div style={{ flex:1,minWidth:0 }}>
+        <div style={{ fontSize:15,fontWeight:qty?700:600 }}>{loafName(m.name)}</div>
+        <div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{prices && formatKip(kept ? kept.price : m.price)}{h && <span style={{ color:h.bad?"var(--bad,#dc2626)":h.quiet?"inherit":"var(--ok2,#15803d)",fontWeight:h.quiet?400:700 }}>{prices?" · ":""}{h.text}</span>}</div>
+      </div>
+      <Stepper name={loafName(m.name)} qty={qty} onChange={n=>set(m,n)} />
+    </div>); };
+  return (<>
+    {loaves.map(row)}
+    {others.map(i => row({ ...i }))}
+    <input value={q} onChange={e=>setQ(e.target.value)} aria-label="find product" placeholder="🔍 ຫາສິນຄ້າອື່ນ" style={{ ...oField,margin:"10px 0 4px" }} />
+    {found.map(row)}
+    {t && !found.length && <div style={{ fontSize:14,color:"var(--mute,#6b7280)",padding:"8px 0" }}>ບໍ່ພົບສິນຄ້າ</div>}
+  </>);
+}
+
+const orderText = (o) => [`Pan Pan Bake — ${ordName(o)}`, o.name && `ຊື່: ${o.name}`, o.phone && `ເບີ: ${o.phone}`, "",
+  ...o.items.map(i => `• ${i.name} × ${i.qty} = ${formatKip(i.price*i.qty)}`), o.sliced && "(ສະໄລ້)", `ລວມ: ${formatKip(ordTotal(o))}`, "",
+  `${o.how==="pickup"?"ມາຮັບ":"ສົ່ງ"}ວັນທີ: ${dayLabel(o.date)}${o.time?` · ${o.time}`:""}`, o.how!=="pickup" && o.place && `ບ່ອນສົ່ງ: ${o.place}`, o.paid ? "ການຈ່າຍ: ຈ່າຍແລ້ວ" : "ການຈ່າຍ: ຍັງບໍ່ຈ່າຍ"].filter(x => x !== false && x !== undefined && x !== null && x !== "" || x === "").join("\n").replace(/\n{3,}/g,"\n\n");
+
+function OrderForm({ order, docs, sales, menu, onSave, onCancelOrder, onLink, onStep, onClose }) {
+  const today = localDay(new Date());
+  const [o, setO] = useState(() => order ? { ...order } : { items:[], name:"", phone:"", from:"page", date:"", time:"", how:"pickup", place:"", note:"", sliced:false });
+  const [custom, setCustom] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const put = (p) => setO(x => ({ ...x, ...p }));
+  const book = orderBook(docs, sales, order?.id), locked = !!order && (order.paid || !order.open);
+  const total = ordTotal(o);
+  const miss = [!o.items.length && "ສິນຄ້າ", !o.name.trim() && !o.phone.trim() && "ຊື່ ຫຼື ເບີໂທ", !o.date && "ວັນທີ"].filter(Boolean);
+  const hint = (id, qty) => { const s = book.of(id); if (!o.date && !qty && !s.counted) return null; const f = s.free(o.date), left = f - qty;
+    return qty && left < 0 ? { bad:true, text:`ຂາດ ${-left} — ຕ້ອງອົບເພີ່ມ` } : f > 0 ? { text:`ຮັບໄດ້ ${f}` } : { quiet:true, text:s.counted||s.plan ? "ໝົດ — ຕ້ອງອົບ" : "ຍັງບໍ່ໄດ້ນັບ" }; };
+  const save = () => { if (miss.length) { setTried(true); return; }
+    onSave({ items:o.items, name:o.name.trim(), phone:o.phone.trim(), from:o.from, date:o.date, time:o.time.trim(), how:o.how, place:o.place.trim(), note:o.note.trim(), sliced:!!o.sliced }); };
+  const bills = order && !order.paid && !order.cancelled ? sales.filter(s => !s.voided && !s.deleted && s.payment !== "foc" && !book.linked.has(s.id) && (s.total||0)-(s.discount||0) === order.total && Date.now()-Date.parse(s.date) < 7*864e5).slice(-4).reverse() : [];
+  const copy = async () => { const t = orderText({ ...order, ...o, paid:order.paid }); try { await navigator.clipboard.writeText(t); } catch { const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); } setCopied(true); setTimeout(() => setCopied(false), 2000); };
+  const head = (t) => <div style={{ fontSize:14,fontWeight:700,color:"var(--ink2,#374151)",margin:"14px 0 6px" }}>{t}</div>;
+  const days = [[today,"ມື້ນີ້"],[dayPlus(today,1),"ມື້ອື່ນ"],[dayPlus(today,2),shortDay(dayPlus(today,2))],[dayPlus(today,3),shortDay(dayPlus(today,3))]];
+  return (
+    <OrderSheet max={880} title={order ? ordName(order) : "ອໍເດີ້ໃໝ່"} onClose={onClose} foot={<>
+      <div style={{ flex:"1 1 100px" }}><div style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>ລວມ</div><div style={{ fontSize:20,fontWeight:700 }}>{formatKip(total)}</div></div>
+      {tried && miss.length>0 && <div role="alert" style={{ flex:"1 1 160px",fontSize:14,fontWeight:700,color:"var(--bad,#dc2626)" }}>ຍັງຂາດ: {miss.join(", ")}</div>}
+      <button onClick={save} style={oBtn("var(--ok2,#15803d)","#fff",{ flex:"1 1 150px",minHeight:50,fontSize:16 })}>ບັນທຶກອໍເດີ້</button>
+    </>}>
+      <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,340px),1fr))",gap:"0 26px" }}>
+        <div>
+          {head("ວັນທີ ຮັບ ຫຼື ສົ່ງ")}
+          <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
+            {days.map(([d,t]) => <button key={d} aria-pressed={o.date===d} onClick={()=>put({ date:d })} style={oPick(o.date===d)}>{t}</button>)}
+            <input type="date" aria-label="order date" min={order?undefined:today} value={o.date} onChange={e=>put({ date:e.target.value })} style={{ ...oField,width:150,height:44,fontSize:15 }} />
+          </div>
+          {head("ສິນຄ້າ")}
+          {locked ? <div>
+            {o.items.map(i => <div key={i.id} style={{ display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid var(--soft,#f3f4f6)",fontSize:15 }}><span>{i.name} × {i.qty}</span><b>{formatKip(i.price*i.qty)}</b></div>)}
+            <div style={{ fontSize:13,color:"var(--mute,#6b7280)",marginTop:6 }}>{order.paid ? "ຈ່າຍແລ້ວ ຈຶ່ງແກ້ສິນຄ້າບໍ່ໄດ້ — ຍົກເລີກບິນໃນ ປະຫວັດ ກ່ອນ" : "ອໍເດີ້ນີ້ປິດແລ້ວ"}</div>
+          </div> : <>
+            <ItemPicker menu={menu} items={o.items} setItems={items=>put({ items })} hint={hint} prices />
+            <button onClick={()=>setCustom(true)} style={oLine({ borderStyle:"dashed",width:"100%",marginTop:6 })}>＋ ສັ່ງພິເສດ (ໃສ່ຊື່ ແລະ ລາຄາເອງ)</button>
+          </>}
+          <label style={{ display:"flex",alignItems:"center",gap:10,minHeight:48,fontSize:15,fontWeight:600,cursor:"pointer" }}><input type="checkbox" checked={!!o.sliced} onChange={e=>put({ sliced:e.target.checked })} style={{ width:22,height:22 }} />ສະໄລ້ໃຫ້ລູກຄ້າ</label>
+        </div>
+        <div>
+          {head("ລູກຄ້າ")}
+          <input aria-label="customer" value={o.name} onChange={e=>put({ name:e.target.value })} maxLength={80} placeholder="ຊື່ລູກຄ້າ" style={oField} />
+          <input aria-label="phone" type="tel" value={o.phone} onChange={e=>put({ phone:e.target.value })} maxLength={30} placeholder="ເບີໂທ" style={{ ...oField,marginTop:8 }} />
+          {head("ສັ່ງທາງ")}
+          <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>{ORDER_FROM.map(([id,t]) => <button key={id} aria-pressed={o.from===id} onClick={()=>put({ from:id })} style={oPick(o.from===id)}>{t}</button>)}</div>
+          {head("ຮັບແບບໃດ")}
+          <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>{ORDER_HOW.map(([id,t]) => <button key={id} aria-pressed={o.how===id} onClick={()=>put({ how:id })} style={oPick(o.how===id)}>{t}</button>)}</div>
+          {o.how!=="pickup" && <input aria-label="place" value={o.place} onChange={e=>put({ place:e.target.value })} maxLength={200} placeholder={o.how==="courier"?"ບໍລິສັດຂົນສົ່ງ ແລະ ສາຂາ":"ບ້ານ ຫຼື ຈຸດສັງເກດ"} style={{ ...oField,marginTop:8 }} />}
+          <input aria-label="time" value={o.time} onChange={e=>put({ time:e.target.value })} maxLength={30} placeholder="ເວລາ (ເຊັ່ນ 18:00)" style={{ ...oField,marginTop:8 }} />
+          <input aria-label="note" value={o.note} onChange={e=>put({ note:e.target.value })} maxLength={300} placeholder="ໝາຍເຫດ" style={{ ...oField,marginTop:8 }} />
+          {order && <>
+            {head("ຈັດການອໍເດີ້")}
+            <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
+              <button onClick={copy} style={oLine()}>{copied ? "ສຳເນົາແລ້ວ ✓" : "ສຳເນົາສະຫຼຸບໃຫ້ລູກຄ້າ"}</button>
+              {!order.cancelled && (order.doneAt ? <button onClick={()=>onStep({ doneAt:null })} style={oLine()}>ຍັງບໍ່ໄດ້ສົ່ງ (ຖອນຄືນ)</button> : order.readyAt && <button onClick={()=>onStep({ readyAt:null })} style={oLine()}>ຍັງບໍ່ກຽມ (ຖອນຄືນ)</button>)}
+              {order.cancelled ? <button onClick={()=>onStep({ cancelled:false })} style={oLine()}>ເອົາອໍເດີ້ຄືນມາ</button> : !order.doneAt && <button onClick={onCancelOrder} style={oLine({ color:"var(--bad,#dc2626)",borderColor:"#fecaca" })}>ຍົກເລີກອໍເດີ້</button>}
+            </div>
+            {bills.length>0 && <div data-bills style={{ marginTop:12,padding:12,background:"var(--panel,#f9f6f0)",borderRadius:"calc(10px * var(--r,1))" }}>
+              <div style={{ fontSize:14,fontWeight:700 }}>ເກັບເງິນໄປແລ້ວບໍ?</div>
+              <div style={{ fontSize:13,color:"var(--mute,#6b7280)",margin:"2px 0 8px" }}>ບິນທີ່ຍອດເທົ່າກັນ — ກົດເພື່ອຜູກກັບອໍເດີ້ນີ້ ໂດຍບໍ່ສ້າງບິນໃໝ່</div>
+              {bills.map(s => <button key={s.id} onClick={()=>onLink(s)} style={oLine({ width:"100%",minHeight:48,height:"auto",padding:"6px 12px",marginBottom:6,textAlign:"left",fontWeight:600 })}>{fmtDT(s.date)} · {payInfo(s.payment).lao} · {(s.items||[]).map(i => `${i.name} × ${i.qty}`).join(", ").slice(0,70)}</button>)}
+            </div>}
+          </>}
+        </div>
+      </div>
+      {custom && <CustomItemModal item={null} onCancel={()=>setCustom(false)} onSave={c=>{ put({ items:[...o.items,{ id:c.id,name:c.name,nameLao:c.nameLao,price:c.price,qty:c.qty,custom:true }] }); setCustom(false); }} />}
+    </OrderSheet>
+  );
+}
+
+// A round is planned with this form, and later confirmed with what really came out.
+function BakeForm({ round, start, finish, menu, book, onSave, onDelete, onClose }) {
+  const [date, setDate] = useState(round?.date || start?.date || dayPlus(book.today, 1));
+  const [time, setTime] = useState(round?.time || "");
+  const [items, setItems] = useState(round?.items || start?.items || []);
+  const hint = (id) => { const s = book.of(id), d = s.days.filter(x => x.d <= date).pop(); const own = !round || round.date > date ? 0 : (round.items.find(i => i.id === id)?.qty || 0); const lack = Math.max(0, -((d?.bal ?? 0) - own)); return lack ? { bad:true, text:`ອໍເດີ້ຂາດ ${lack}` } : s.need ? { text:`ອໍເດີ້ ${s.need} · ພໍແລ້ວ` } : null; };
+  const n = items.reduce((a,i) => a+i.qty, 0);
+  return (
+    <OrderSheet title={finish ? "ອົບແລ້ວ — ໄດ້ຈັກກ້ອນ?" : "ແຜນອົບ"} onClose={onClose} foot={<>
+      {round && !finish && <button onClick={onDelete} style={oLine({ color:"var(--bad,#dc2626)",borderColor:"#fecaca" })}>ລຶບແຜນ</button>}
+      <button disabled={!n || !date} onClick={()=>onSave({ date, time:time.trim(), items:items.map(({ id, name, qty }) => ({ id, name, qty })) })} style={oBtn(n&&date?"var(--ok2,#15803d)":"var(--line,#e5e7eb)",n&&date?"#fff":"var(--mute,#6b7280)",{ flex:1,minHeight:50,fontSize:16 })}>{finish ? `ເພີ່ມເຂົ້າສະຕັອກ ${n}` : `ບັນທຶກແຜນ ${n}`}</button>
+    </>}>
+      {!finish && <div style={{ display:"flex",gap:8,flexWrap:"wrap",marginBottom:8 }}>
+        <input type="date" aria-label="bake date" min={book.today} value={date} onChange={e=>setDate(e.target.value)} style={{ ...oField,flex:"1 1 150px",width:"auto" }} />
+        <input aria-label="round" value={time} onChange={e=>setTime(e.target.value)} maxLength={30} placeholder="ຮອບ (ເຊັ່ນ ເຊົ້າ)" style={{ ...oField,flex:"1 1 150px",width:"auto" }} />
+      </div>}
+      {finish && <div style={{ fontSize:14,color:"var(--mute,#6b7280)",marginBottom:6 }}>ແກ້ຈຳນວນໃຫ້ຕົງກັບທີ່ອົບໄດ້ແທ້</div>}
+      <ItemPicker menu={menu} items={items} setItems={setItems} hint={finish?undefined:hint} />
+    </OrderSheet>
+  );
+}
+
+function OrdersView({ api, tabs, menu, sales, canPay, onPay, mode }) {
+  const [part, setPart] = useState("list");
+  const [show, setShow] = useState("open");
+  const [q, setQ] = useState("");
+  const [form, setForm] = useState(null);     // "new" or an order id
+  const [bake, setBake] = useState(null);     // { round?, start?, finish? }
+  const [count, setCount] = useState(null);   // { id, name, qty }
+  const [pinErr, setPinErr] = useState(""), [pinBusy, setPinBusy] = useState(false);
+  const vp = useWindowSize(), wide = mode !== "phone" && vp.width >= 1000;
+  const book = orderBook(api.docs, sales), { today } = book;
+  const now = () => new Date().toISOString();
+  const open = book.orders.filter(o => o.open), unpaid = book.orders.filter(o => !o.paid && !o.cancelled), done = book.orders.filter(o => !o.open && (o.paid || o.cancelled));
+  // handed over, money still to come: kept apart from orders that are simply not paid yet
+  const owing = unpaid.filter(o => o.doneAt), owed = owing.reduce((a,o) => a+o.total, 0);
+  const waited = (o) => Math.round((new Date(today+"T00:00") - new Date(localDay(o.doneAt)+"T00:00"))/864e5);
+  const t = plainText(q), digits = q.replace(/\D/g,"");
+  const match = (o) => !t || plainText(`${ordName(o)} ${o.name} ${o.place||""} ${o.note||""} ${(o.items||[]).map(i=>i.name).join(" ")}`).includes(t) || (digits.length>1 && String(o.phone||"").replace(/\D/g,"").includes(digits));
+  const list = (show==="open" ? open : show==="unpaid" ? unpaid : done).filter(match);
+  const late = (o) => o.open && o.date < today;
+  const groups = show==="done" ? [["", list.sort((a,b) => Date.parse(b.doneAt||0)-Date.parse(a.doneAt||0) || (b.no||1e9)-(a.no||1e9)).slice(0,80)]]
+    : Object.entries(list.reduce((g,o) => { const k = o.doneAt ? "owing" : late(o) ? "late" : o.date; (g[k] = g[k] || []).push(o); return g; }, {})).sort(([a],[b]) => { const at = (k) => k==="owing" ? "0" : k==="late" ? "1" : k; return at(a).localeCompare(at(b)); }).map(([d,l]) => [d, l.sort((a,b) => (d==="owing" ? Date.parse(a.doneAt)-Date.parse(b.doneAt) : 0) || (a.no||1e9)-(b.no||1e9))]);
+  const tally = (l) => Object.values(l.reduce((m,o) => { o.items.forEach(i => { (m[i.id] = m[i.id] || { name:i.name, qty:0 }).qty += i.qty; }); return m; }, {})).sort((a,b) => b.qty-a.qty);
+
+  const step = (o) => {
+    if (!o.readyAt) { api.save(o.id, "order", { readyAt:now() }); return; }
+    if (!o.paid && !window.confirm(`${ordName(o)}: ສົ່ງແລ້ວ ແຕ່ຍັງບໍ່ໄດ້ຮັບເງິນ ${formatKip(o.total)}?\n\nຈະເກັບໄວ້ໃນ "ຍັງບໍ່ຈ່າຍ" ຈົນກວ່າຈະໄດ້ຮັບເງິນ.`)) return;
+    api.save(o.id, "order", { doneAt:now() });
+  };
+  const cancel = (o) => { if (!window.confirm(`ຍົກເລີກ ${ordName(o)}?${o.paid ? "\n\nອໍເດີ້ນີ້ຈ່າຍແລ້ວ — ຖ້າຄືນເງິນ ຕ້ອງຍົກເລີກບິນໃນ ປະຫວັດ ນຳ." : ""}`)) return; api.save(o.id, "order", { cancelled:true }); setForm(null); };
+
+  const pill = (bg, fg, text) => <span style={{ background:bg,color:fg,fontSize:13,fontWeight:700,padding:"3px 9px",borderRadius:"calc(8px * var(--r,1))",whiteSpace:"nowrap" }}>{text}</span>;
+  const card = (o) => (
+    <div key={o.id} data-order={o.no||o.id} style={{ ...oCard,padding:12,marginBottom:8,borderLeft:`5px solid ${o.cancelled?"var(--line2,#d1d5db)":o.doneAt?(o.paid?"var(--ok,#16a34a)":"var(--bad,#dc2626)"):o.readyAt?"#2563eb":late(o)?"var(--bad,#dc2626)":"var(--amber,#d97706)"}`,opacity:o.cancelled?0.65:1 }}>
+      <button onClick={()=>setForm(o.id)} aria-label={`open ${ordName(o)}`} style={{ display:"block",width:"100%",textAlign:"left",background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"inherit",color:"var(--ink,#1a1a2e)" }}>
+        <div style={{ display:"flex",gap:8,alignItems:"baseline",flexWrap:"wrap" }}>
+          <span style={{ fontSize:17,fontWeight:700 }}>{o.no ? `#${o.no}` : "ລໍສົ່ງ"}</span>
+          <span style={{ fontSize:16,fontWeight:700,overflowWrap:"anywhere" }}>{o.name || o.phone}</span>
+          <span style={{ fontSize:13,color:"var(--mute,#6b7280)" }}>{ORDER_FROM.find(x => x[0]===o.from)?.[1]}</span>
+          <span style={{ marginLeft:"auto",fontSize:16,fontWeight:700 }}>{formatKip(o.total)}</span>
+        </div>
+        <div style={{ fontSize:15,marginTop:4,lineHeight:1.5 }}>{o.items.map(i => `${i.name} × ${i.qty}`).join(", ")}{o.sliced && " (ສະໄລ້)"}</div>
+        <div style={{ fontSize:14,color:"var(--mute,#6b7280)",marginTop:3,lineHeight:1.5,overflowWrap:"anywhere" }}>{[(late(o)||show!=="open") && shortDay(o.date), ORDER_HOW.find(x => x[0]===o.how)?.[1], o.how!=="pickup" && o.place, o.time, o.name && o.phone, o.note].filter(Boolean).join(" · ")}</div>
+      </button>
+      <div style={{ display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:10 }}>
+        {o.cancelled ? pill("var(--soft,#f3f4f6)","var(--mute,#6b7280)","ຍົກເລີກແລ້ວ") : o.paid ? pill("#dcfce7","#166534",`ຈ່າຍແລ້ວ${o.bill ? ` · ${payInfo(o.bill.payment).lao}${o.bill.bank?` ${o.bill.bank}`:""}` : ""}`) : pill("#fee2e2","#991b1b",!o.doneAt ? "ຍັງບໍ່ຈ່າຍ" : waited(o)>0 ? `ຄ້າງຈ່າຍ ${waited(o)} ມື້` : "ຄ້າງຈ່າຍ")}
+        {!o.cancelled && (o.doneAt ? pill("#dcfce7","#166534",`${o.how==="pickup"?"ຮັບແລ້ວ":"ສົ່ງແລ້ວ"} ${shortDay(localDay(o.doneAt))}`) : o.readyAt && pill("#dbeafe","#1e40af","ກຽມແລ້ວ"))}
+        <span style={{ display:"flex",gap:8,justifyContent:"flex-end",flex:"1 1 auto" }}>
+        {!o.cancelled && !o.paid && <button onClick={()=>onPay(o)} disabled={!canPay} title={canPay?undefined:"ເປີດກະກ່ອນ"} style={oBtn("var(--hi,#f4d03f)","var(--ink,#1a1a2e)",{ opacity:canPay?1:0.5,flex:mode==="phone"?1:"none" })}>ຮັບເງິນ</button>}
+        {o.open && <button onClick={()=>step(o)} style={oBtn(o.readyAt?"var(--ok2,#15803d)":"#1d4ed8","#fff",{ flex:mode==="phone"?1:"none" })}>{!o.readyAt ? "ກຽມແລ້ວ" : o.how==="pickup" ? "ລູກຄ້າຮັບແລ້ວ" : "ສົ່ງແລ້ວ"}</button>}
+        </span>
+      </div>
+    </div>
+  );
+
+  // ── what is here, what is promised, what to bake ──
+  const loaves = loafMenu(menu), nameOf = (id) => loafName(menu.find(m => String(m.id)===id)?.name) || book.orders.flatMap(o => o.items).find(i => i.id===id)?.name || id;
+  const ids = [...loaves.map(m => String(m.id)), ...book.touched.filter(id => !loaves.some(m => String(m.id)===id))];
+  const rows = ids.map(id => ({ id, name:nameOf(id), ...book.of(id) })), lacking = rows.filter(r => r.short > 0);
+  const firstLack = lacking.map(r => r.shortBy).sort()[0];
+  const th = { padding:"8px 4px",fontSize:13,fontWeight:700,color:"var(--mute,#6b7280)",textAlign:"center",whiteSpace:"nowrap" }, td = { padding:"6px 4px",textAlign:"center",fontSize:16,fontWeight:700 };
+  const rounds = book.bakes.filter(b => !b.doneAt).sort((a,b) => a.date.localeCompare(b.date)), baked = book.bakes.filter(b => b.doneAt).sort((a,b) => Date.parse(b.doneAt)-Date.parse(a.doneAt)).slice(0,3);
+  const stock = (<div data-stock style={{ minWidth:0 }}>
+    {lacking.length>0 && <div role="status" style={{ background:"#fef2f2",border:"1px solid #fca5a5",color:"#991b1b",borderRadius:"calc(12px * var(--r,1))",padding:12,marginBottom:10 }}>
+      <div style={{ fontSize:16,fontWeight:700 }}>ອໍເດີ້ຫຼາຍກວ່າທີ່ມີ</div>
+      <div style={{ fontSize:15,margin:"4px 0 10px",lineHeight:1.6 }}>{lacking.map(r => <div key={r.id}>{r.name}: ຂາດ <b>{r.short}</b> ພາຍໃນ {nearDay(r.shortBy) || shortDay(r.shortBy)}</div>)}</div>
+      <button onClick={()=>setBake({ start:{ date:firstLack, items:lacking.map(r => ({ id:r.id, name:r.name, price:0, qty:r.short })) } })} style={oBtn("#b91c1c","#fff",{ width:"100%" })}>ວາງແຜນອົບທີ່ຂາດ</button>
+    </div>}
+    <div style={{ ...oCard,padding:"4px 10px 8px",marginBottom:10 }}>
+      <table style={{ width:"100%",borderCollapse:"collapse",fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif" }}>
+        <thead><tr><th style={{ ...th,textAlign:"left" }}>ສິນຄ້າ</th><th style={th}>ມີ</th><th style={th}>ອໍເດີ້</th><th style={th}>ຈະອົບ</th><th style={th}>ເຫຼືອ</th></tr></thead>
+        <tbody>{rows.map(r => <Fragment key={r.id}>
+          <tr data-row={r.id} style={{ borderTop:"1px solid var(--soft,#f3f4f6)" }}>
+            <td style={{ padding:"6px 4px 6px 0",fontSize:15,fontWeight:600,lineHeight:1.3 }}>{r.name.replace(/^sourdough\s+(?=\S)/i,"")}</td>
+            <td style={{ padding:"4px 2px",textAlign:"center" }}><button aria-label={`count ${r.name}`} onClick={()=>setCount({ id:r.id,name:r.name,qty:r.counted?r.have:0 })} style={oLine({ minWidth:48,padding:"0 6px",fontSize:r.counted?17:13,fontFamily:"inherit",borderColor:r.off?"#f87171":"var(--line2,#d1d5db)",color:r.counted?"var(--ink,#1a1a2e)":"var(--mute,#6b7280)" })}>{r.counted ? r.have : "ນັບ"}</button></td>
+            <td style={td}>{r.need||"–"}</td>
+            <td style={{ ...td,color:"#1d4ed8" }}>{r.plan?`+${r.plan}`:"–"}</td>
+            <td style={{ ...td,fontSize:19,color:r.left<0||r.short?"var(--bad,#dc2626)":r.left>0?"var(--ok2,#15803d)":"var(--mute,#6b7280)" }}>{r.left}</td>
+          </tr>
+          {r.off && <tr><td colSpan={5} style={{ fontSize:13,color:"var(--bad,#dc2626)",paddingBottom:6 }}>ຂາຍເກີນຈຳນວນທີ່ນັບ — ກົດເລກ ມີ ເພື່ອນັບໃໝ່</td></tr>}
+          {r.days.filter(x => x.need||x.plan).length>1 && <tr><td colSpan={5} style={{ fontSize:13,color:"var(--mute,#6b7280)",paddingBottom:6,lineHeight:1.6 }}>{r.days.filter(x => x.need||x.plan).map(x => `${nearDay(x.d)||shortDay(x.d)}: ${[x.need&&`ອໍເດີ້ ${x.need}`, x.plan&&`ອົບ ${x.plan}`].filter(Boolean).join(", ")}, ເຫຼືອ ${x.bal}`).join(" | ")}</td></tr>}
+        </Fragment>)}</tbody>
+      </table>
+      <div style={{ fontSize:13,color:"var(--mute,#6b7280)",lineHeight:1.6,borderTop:"1px solid var(--soft,#f3f4f6)",paddingTop:8 }}>ກົດເລກໃນ ມີ ເພື່ອໃສ່ຈຳນວນທີ່ນັບໄດ້. ຂາຍໜ້າຮ້ານ ແລະ ອໍເດີ້ທີ່ສົ່ງແລ້ວ ຫັກອອກເອງ.</div>
+    </div>
+    <div style={{ ...oCard,padding:12 }}>
+      <div style={{ display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6 }}><span style={{ fontSize:16,fontWeight:700 }}>ຮອບອົບຕໍ່ໄປ</span><button onClick={()=>setBake({})} style={oLine()}>＋ ເພີ່ມຮອບ</button></div>
+      {!rounds.length && <div style={{ fontSize:14,color:"var(--mute,#6b7280)",padding:"6px 0" }}>ຍັງບໍ່ມີແຜນ</div>}
+      {rounds.map(b => <div key={b.id} data-round style={{ padding:"10px 0",borderTop:"1px solid var(--soft,#f3f4f6)" }}>
+        <div style={{ fontSize:15,fontWeight:700,color:b.date<today?"var(--bad,#dc2626)":"inherit" }}>{[nearDay(b.date), shortDay(b.date), b.time].filter(Boolean).join(" · ")}{b.date<today && " — ຍັງບໍ່ໄດ້ກົດ ອົບແລ້ວ"}</div>
+        <div style={{ fontSize:15,margin:"3px 0 8px",lineHeight:1.5 }}>{b.items.map(i => `${i.name} × ${i.qty}`).join(", ")}</div>
+        <div style={{ display:"flex",gap:8 }}><button onClick={()=>setBake({ round:b })} style={oLine()}>ແກ້ໄຂ</button><button onClick={()=>setBake({ round:b,finish:true })} style={oBtn("var(--ok2,#15803d)","#fff",{ flex:1 })}>ອົບແລ້ວ</button></div>
+      </div>)}
+      {baked.length>0 && <div style={{ fontSize:13,color:"var(--mute,#6b7280)",borderTop:"1px solid var(--soft,#f3f4f6)",paddingTop:8,lineHeight:1.7 }}>{baked.map(b => <div key={b.id}>ອົບແລ້ວ {fmtDT(b.doneAt)}: {b.items.map(i => `${i.name} × ${i.qty}`).join(", ")}</div>)}</div>}
+    </div>
+  </div>);
+
+  const orderList = (<div style={{ minWidth:0 }}>
+    <div style={{ display:"flex",gap:8,marginBottom:10,flexWrap:"wrap" }}>
+      {[["open","ຄ້າງ",open.length],["unpaid","ຍັງບໍ່ຈ່າຍ",unpaid.length],["done","ສຳເລັດ",null]].map(([id,l,n]) => <button key={id} aria-pressed={show===id} onClick={()=>setShow(id)} style={oPick(show===id)}>{l}{n!=null && ` ${n}`}</button>)}
+      <input value={q} onChange={e=>setQ(e.target.value)} aria-label="find order" placeholder="🔍 ຊື່, ເບີ, ເລກອໍເດີ້" style={{ ...oField,height:44,flex:"1 1 150px",width:"auto",minWidth:0,fontSize:15 }} />
+    </div>
+    {show==="open" && !t && owing.length>0 && <button data-owing onClick={()=>setShow("unpaid")} style={{ display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",width:"100%",minHeight:48,padding:"8px 14px",marginBottom:12,background:"#fef2f2",color:"#991b1b",border:"1px solid #fca5a5",borderRadius:"calc(12px * var(--r,1))",fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit",textAlign:"left" }}><span>ສົ່ງແລ້ວ ຍັງບໍ່ໄດ້ຮັບເງິນ: {owing.length} ອໍເດີ້</span><span>{formatKip(owed)}</span></button>}
+    {groups.map(([d,l]) => { const owe = l.filter(o => !o.paid && !o.cancelled).reduce((a,o) => a+o.total, 0); return (
+      <section key={d} data-day={d} style={{ marginBottom:18 }}>
+        {d && <div style={{ margin:"4px 2px 8px" }}>
+          <div style={{ display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10,flexWrap:"wrap" }}>
+            <span style={{ fontSize:17,fontWeight:700,color:d==="late"||d==="owing"?"var(--bad,#dc2626)":"var(--ink,#1a1a2e)" }}>{d==="owing" ? "ສົ່ງແລ້ວ ຍັງບໍ່ໄດ້ຮັບເງິນ" : d==="late" ? "ກາຍວັນທີແລ້ວ" : [nearDay(d), dayLabel(d)].filter(Boolean).join(" · ")}</span>
+            <span style={{ fontSize:14,color:"var(--mute,#6b7280)" }}>{l.length} ອໍເດີ້{owe>0 && ` · ຄ້າງຈ່າຍ ${formatKip(owe)}`}</span>
+          </div>
+          {d!=="owing" && <div data-tally style={{ display:"flex",gap:"4px 14px",flexWrap:"wrap",fontSize:15,marginTop:4,fontFamily:"'Noto Sans Lao','Segoe UI',sans-serif" }}>{tally(l).map(i => <span key={i.name}>{i.name} <b style={{ fontSize:17 }}>{i.qty}</b></span>)}</div>}
+        </div>}
+        {l.map(card)}
+      </section>); })}
+    {!list.length && <div style={{ ...oCard,padding:28,textAlign:"center",fontSize:15,color:"var(--mute,#6b7280)" }}>{t ? "ບໍ່ພົບອໍເດີ້" : show==="open" ? "ບໍ່ມີອໍເດີ້ຄ້າງ — ກົດ ＋ ອໍເດີ້ໃໝ່ ເພື່ອເລີ່ມ" : show==="unpaid" ? "ຈ່າຍຄົບທຸກອໍເດີ້ແລ້ວ" : "ຍັງບໍ່ມີ"}</div>}
+  </div>);
+
+  const cur = form && form!=="new" ? book.orders.find(o => o.id===form) : null;
+  const unlock = async (pin) => { setPinBusy(true); setPinErr(""); const x = await api.unlock(pin); setPinBusy(false); if (!x.ok) setPinErr(whyText(x)); };
+  return (
+    <div data-orders style={{ display:"flex",flexDirection:"column",width:"100%",...(mode==="phone"?{ minHeight:"100%" }:{ height:"100vh",overflow:"hidden" }),fontFamily:"var(--font,'Noto Sans Lao','Segoe UI',sans-serif)",background:"var(--page,#f0ece4)",color:"var(--ink,#1a1a2e)" }}>
+      <div style={{ padding:"10px 10px 8px",background:"var(--bar,#1a1a2e)",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",flexShrink:0 }}>
+        {tabs}
+        {api.ready && !wide && <div style={{ display:"flex",gap:6,flex:1 }}>{[["list","ລາຍການ"],["stock",`ມີ ແລະ ແຜນອົບ${lacking.length?" !":""}`]].map(([id,l]) => <button key={id} aria-pressed={part===id} onClick={()=>setPart(id)} style={oBtn(part===id?"var(--hi,#f4d03f)":"rgba(255,255,255,0.14)",part===id?"var(--ink,#1a1a2e)":lacking.length&&id==="stock"?"#fecaca":"#f3f4f6",{ flex:1,padding:"0 8px" })}>{l}</button>)}</div>}
+        {api.ready && <button onClick={()=>setForm("new")} style={oBtn("var(--ok2,#15803d)","#fff",{ minHeight:48,marginLeft:wide?"auto":0,flex:mode==="phone"?"1 1 100%":"none",fontSize:15 })}>＋ ອໍເດີ້ໃໝ່</button>}
+      </div>
+      {!api.ready ? <div style={{ flex:1,overflowY:"auto",background:"var(--bar,#1a1a2e)",display:"flex",justifyContent:"center",alignItems:"center",padding:16 }}>
+        <div style={{ width:"100%",maxWidth:320 }}>{api.person ? <PinPad title={api.person} sub="ໃສ່ PIN ຄັ້ງດຽວໃນເຄື່ອງນີ້ ເພື່ອເປີດອໍເດີ້ລູກຄ້າ" error={pinErr} busy={pinBusy} onDone={unlock} /> : <div style={{ color:"#fff",textAlign:"center",fontSize:15 }}>ເຂົ້າລະບົບດ້ວຍຊື່ຂອງທ່ານກ່ອນ</div>}</div>
+      </div> : <>
+        {(api.why || api.waiting>0) && <div role="status" style={{ padding:"8px 14px",background:"#fffbeb",color:"#92400e",fontSize:14,fontWeight:600,flexShrink:0 }}>{api.why ? "ຕິດຕໍ່ລະບົບບໍ່ໄດ້" : "ກຳລັງສົ່ງ..."}{api.waiting>0 && ` — ${api.waiting} ການປ່ຽນແປງເກັບໄວ້ໃນເຄື່ອງນີ້ ຈະສົ່ງເອງ`}</div>}
+        <div style={{ flex:1,minHeight:0,overflowY:"auto",padding:12 }}>
+          {wide ? <div style={{ display:"grid",gridTemplateColumns:"minmax(0,1fr) 400px",gap:16,alignItems:"start",maxWidth:1400,margin:"0 auto" }}>{orderList}{stock}</div> : part==="list" ? orderList : stock}
+        </div>
+      </>}
+      {form && (form==="new" || cur) && <OrderForm key={form} order={cur} docs={api.docs} sales={sales} menu={menu} onClose={()=>setForm(null)} onCancelOrder={()=>cancel(cur)}
+        onSave={(p)=>{ if (api.save(cur ? cur.id : `o${genId()}${genId()}`, "order", cur ? p : { ...p, at:now() })) setForm(null); }}
+        onStep={(p)=>{ api.save(cur.id, "order", p); setForm(null); }} onLink={(s)=>{ api.save(cur.id, "order", { saleId:s.id }); setForm(null); }} />}
+      {bake && <BakeForm {...bake} menu={menu} book={book} onClose={()=>setBake(null)}
+        onDelete={()=>{ if (!window.confirm("ລຶບແຜນອົບນີ້?")) return; api.save(bake.round.id, "bake", { deleted:true }); setBake(null); }}
+        onSave={(p)=>{ api.save(bake.round ? bake.round.id : `b${genId()}${genId()}`, "bake", bake.finish ? { items:p.items, doneAt:now() } : p); setBake(null); }} />}
+      {count && <OrderSheet title={`ນັບ ${count.name}`} max={380} onClose={()=>setCount(null)} foot={<button onClick={()=>{ api.save(`count-${count.id}`, "count", { itemId:count.id, qty:count.qty, at:now() }); setCount(null); }} style={oBtn("var(--ok2,#15803d)","#fff",{ flex:1,minHeight:50,fontSize:16 })}>ບັນທຶກ {count.qty}</button>}>
+        <div style={{ fontSize:15,lineHeight:1.6,marginBottom:14 }}>ນັບທຸກກ້ອນທີ່ຢູ່ໃນຮ້ານຕອນນີ້ ລວມທັງກ້ອນທີ່ຈອງແລ້ວແຕ່ຍັງບໍ່ໄດ້ສົ່ງ.</div>
+        <div style={{ textAlign:"center" }}><Stepper name="count" qty={count.qty} onChange={qty=>setCount({ ...count, qty })} /></div>
+      </OrderSheet>}
+    </div>
+  );
+}
+
 export default function App() {
   const [look, setLookRaw] = useState(() => { const v = stor.get("look", "classic"); return LOOKS.some(l => l.id===v) ? v : "classic"; });
   const setLook = (v) => { stor.set("look", v); setLookRaw(v); };
@@ -5539,6 +5982,7 @@ function PosApp() {
   const [categories,setCategories]=useState(()=>stor.get("categories",INITIAL_CATEGORIES));
   const [addons,setAddons]=useState(()=>stor.get("addons",DEFAULT_ADDONS));
   const [sales,setSales]=useState(()=>stor.get("sales",[]));
+  const orders=useOrders(session,sales);
   const [shifts,setShifts]=useState(()=>stor.get("shifts",[]));
   const [expenses,setExpenses]=useState(()=>stor.get("expenses",[]));
   const [staff,setStaff]=useState(()=>stor.get("staff",[]));
@@ -6055,7 +6499,7 @@ function PosApp() {
           fontSize:15, fontWeight:700, cursor:"pointer", maxWidth:"92%", textAlign:"center",
         }}>🔔 ຂາຍໃໝ່ / New sale &nbsp;·&nbsp; {saleAlert.text}</div>
       )}
-      {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+      {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} orders={{ ...orders,sales,person:session?.id?session.name:null }} />}
       {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} seeOpen={role==="manager"} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
@@ -6085,7 +6529,7 @@ function PosApp() {
       <div className={`view-content layout-${mode}`} style={{ flex:1,minWidth:0,overflowY:"auto",overflowX:"hidden",paddingTop:"calc(44px + env(safe-area-inset-top, 0px))",paddingBottom:"calc(64px + env(safe-area-inset-bottom, 0px))" }}>
         <UpdateBanner />
         <OfflineBanner />
-        {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
+        {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} orders={{ ...orders,sales,person:session?.id?session.name:null }} />}
         {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} seeOpen={role==="manager"} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
