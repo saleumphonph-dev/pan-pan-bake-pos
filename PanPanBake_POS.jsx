@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-8";
+const BUILD_VERSION = "2027.01.02-9";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -4689,15 +4689,17 @@ function CashMoveModal({ kind, cashier, onSubmit, onCancel }) {
 // ============================================================
 // SHIFT VIEW
 // ============================================================
-function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleOpen = [], onCloseStale, onOpen, onClose, onAddMove, onDeleteMove, masked, onToggleNumbers }) {
+function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleOpen = [], onCloseStale, onOpen, onClose, onAddMove, onDeleteMove, masked, seeOpen, onToggleNumbers }) {
   const [expanded,setExpanded]=useState(null);
   const [moveModal,setMoveModal]=useState(null);   // "spend" | "drop" while recording
   const todayStr=localDay(new Date());
   // Today's takings stay visible (the person on duty counts the till against
   // them); anything from an earlier day is hidden unless the owner PIN is given.
-  // An open shift is hidden too: staff count the drawer before seeing the total.
-  const KS=(sh,v)=> (masked && (!sh.closedAt || localDay(sh.openedAt||0)!==todayStr)) ? MASK : formatKip(v);
-  const KO=(v)=> masked ? MASK : formatKip(v);
+  // An open shift is hidden from cashiers too: they count the drawer before seeing
+  // the total. Managers see it (seeOpen), by the owner's choice.
+  const openMasked=masked&&!seeOpen;
+  const KS=(sh,v)=> (sh.closedAt ? masked && localDay(sh.openedAt||0)!==todayStr : openMasked) ? MASK : formatKip(v);
+  const KO=(v)=> openMasked ? MASK : formatKip(v);
   const [sortDir,setSortDir]=useState("desc");
   const [fCashier,setFCashier]=useState("all");
   const [fFrom,setFFrom]=useState("");
@@ -4835,7 +4837,7 @@ function ShiftView({ shifts, sales, expenses = [], cashier, currentShift, staleO
                 <div style={{ display:"flex",justifyContent:"space-between",borderTop:"1px solid var(--line,#e5e7eb)",paddingTop:6,marginTop:4,fontWeight:700 }}>
                   <span>💵 ເງິນສົດຄວນມີ / Cash in drawer</span><span style={{ color:"var(--ok,#16a34a)" }}>{KO(m.expected)}</span>
                 </div>
-                {masked&&<div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginTop:4 }}>🔒 ຍອດເງິນສົດ ຈະເຫັນຫຼັງຈາກນັບເງິນຕອນປິດກະ</div>}
+                {openMasked&&<div style={{ fontSize:12,color:"var(--mute,#6b7280)",marginTop:4 }}>🔒 ຍອດເງິນສົດ ຈະເຫັນຫຼັງຈາກນັບເງິນຕອນປິດກະ</div>}
               </div>
             ); })()}
 
@@ -6054,7 +6056,7 @@ function PosApp() {
         }}>🔔 ຂາຍໃໝ່ / New sale &nbsp;·&nbsp; {saleAlert.text}</div>
       )}
       {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
-      {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+      {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} seeOpen={role==="manager"} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} byWho={byWho} />}
@@ -6084,7 +6086,7 @@ function PosApp() {
         <UpdateBanner />
         <OfflineBanner />
         {view==="pos"&&<POSView onOpenShift={()=>setShiftModal("open")} menu={menu} categories={categories} addons={addons} onSale={addSale} onUpdateSale={updateSale} currentShift={currentShift} cashier={who} qrImage={qrImage} shopInfo={shopInfo} parkedOrders={parkedOrders} setParkedOrders={setParkedOrders} mode={mode} feeCfg={feeCfg} />}
-        {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
+        {view==="shift"&&<ShiftView shifts={shifts} sales={sales} expenses={expenses} cashier={who} currentShift={currentShift} staleOpen={openShifts.slice(1)} onCloseStale={(id)=>setShiftModal({type:"close",targetId:id})} onOpen={()=>setShiftModal("open")} onClose={()=>setShiftModal("close")} onAddMove={addCashMove} onDeleteMove={deleteExpense} masked={moneyMasked} seeOpen={role==="manager"} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="dashboard"&&<DashboardView sales={sales} menu={menu} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
       {view==="report"&&<ReportView sales={sales} masked={moneyMasked} onToggleNumbers={role==="owner"?undefined:toggleNumbers} />}
         {view==="history"&&<SalesHistoryView sales={sales} setSales={setSales} shopInfo={shopInfo} role={role} byWho={byWho} />}
