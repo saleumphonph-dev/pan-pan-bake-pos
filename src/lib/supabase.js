@@ -345,6 +345,8 @@ export async function syncAttendance(a) {
       hours:      a.hours ?? null,
       ot_hours:   a.otHours ?? null,
       ot_amount:  a.otAmount ?? null,
+      time_in:    a.timeIn ?? null,
+      time_out:   a.timeOut ?? null,
       deleted:    a.deleted ?? false,
       updated_at: new Date().toISOString(),
     });
@@ -370,6 +372,8 @@ export async function fetchAttendanceSince(since) {
       hours:    r.hours == null ? null : Number(r.hours),
       otHours:  r.ot_hours == null ? null : Number(r.ot_hours),
       otAmount: r.ot_amount == null ? null : Number(r.ot_amount),
+      timeIn:   r.time_in ?? null,
+      timeOut:  r.time_out ?? null,
       deleted: r.deleted ?? false,
     })),
   };

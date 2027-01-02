@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-13";
+const BUILD_VERSION = "2027.01.03-1";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -441,13 +441,37 @@ const ATT_STATUS = [
   { id: "ot",         label: "⏱️ ໂອທີ",     en: "Overtime",   short: "OT",  pay: 1,   color: "#2563eb", ot: true },
 ];
 const DOW = ["S","M","T","W","T","F","S"];   // calendar header letters
-const attInfo = (id) => ATT_STATUS.find(s => s.id === id) || null;
+// A day with a logged start and finish but nothing extra to pay. Never offered as a
+// button: ShiftLog sets it, and an older copy of the app simply reads it as present.
+const ATT_WORK = { id: "work", label: "✅ ມາເຮັດວຽກ", en: "Present", short: "✓", pay: 1, color: "#16a34a" };
+const attInfo = (id) => id === "work" ? ATT_WORK : (ATT_STATUS.find(s => s.id === id) || null);
 const PAY_TYPES = [
   { id: "monthly", label: "ເງິນເດືອນ / Monthly" },
   { id: "daily",   label: "ລາຍວັນ / Daily" },
   { id: "hourly",  label: "ລາຍຊົ່ວໂມງ / Hourly" },
 ];
 const STAFF_CFG_DEFAULT = { workDays: 26 }; // paid days in a standard month
+// People paid by the clock. staffCfg.shifts[staffId] = { start, end, otRate, offTimes }:
+// the agreed hours, the pay for one hour beyond them, and how many days' pay a worked
+// day off is worth. Somebody without an entry here is recorded by exceptions only.
+const SHIFT_BLANK = { start:"17:00", end:"20:30", otRate:"", offTimes:2 };
+/** Minutes from a to b ("HH:MM"); a finish before the start means after midnight. */
+const shiftMins = (a, b) => {
+  const at = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ""); return m ? Number(m[1])*60 + Number(m[2]) : null; };
+  const x = at(a), y = at(b);
+  return x === null || y === null || x === y ? 0 : (y - x + 1440) % 1440;
+};
+const hoursText = (mins) => { const m = Math.round(mins); return `${Math.floor(m/60)}h${m%60 ? String(m%60).padStart(2,"0") : ""}`; };
+/** One logged day: minutes worked, minutes beyond the agreed hours, and the money they
+ *  add to the wage. Hourly staff earn the plain rate for every minute instead. */
+function shiftPay(person, shift, workDays, dayOff, timeIn, timeOut) {
+  const mins = shiftMins(timeIn, timeOut), std = shiftMins(shift.start, shift.end);
+  if (person.payType === "hourly") return { mins, std, otMins:0, otPay:0, offPay:0, extra:0, pay:Math.round(mins/60*(Number(person.rate)||0)) };
+  const otMins = mins && std ? Math.max(0, mins - std) : 0;
+  const dayRate = person.payType === "daily" ? Number(person.rate)||0 : (Number(person.rate)||0)/Math.max(1, Number(workDays)||STAFF_CFG_DEFAULT.workDays);
+  const otPay = Math.round(otMins/60*(Number(shift.otRate)||0)), offPay = dayOff && mins ? Math.round(dayRate*(Number(shift.offTimes)||0)) : 0;
+  return { mins, std, otMins, otPay, offPay, extra:otPay+offPay };
+}
 
 // ============================================================
 // PAYMENT METHODS — single source of truth
@@ -529,7 +553,7 @@ function DeliveryLines({ d, fmt }) {
 /** Wage for one person in one month. Returns the breakdown the UI shows and the
  *  final amount. Exceptions are the only attendance rows that exist, so a person
  *  with none is simply paid in full. */
-function calcWage(person, entries, workDays) {
+function calcWage(person, entries, workDays, shift) {
   const wd = Math.max(1, Number(workDays) || STAFF_CFG_DEFAULT.workDays);
   const rate = Number(person.rate) || 0;
   // Days of pay LOST to exceptions (paid leave/sick/late lose nothing).
@@ -538,7 +562,7 @@ function calcWage(person, entries, workDays) {
   entries.forEach(e => {
     const st = attInfo(e.status);
     if (!st) return;
-    counts[e.status] = (counts[e.status] || 0) + 1;
+    if (e.status !== "work") counts[e.status] = (counts[e.status] || 0) + 1;
     lost += (1 - st.pay);
     // Overtime pay is entered by hand and simply added on top of the wage.
     ot += Number(e.otAmount) || 0;
@@ -547,6 +571,12 @@ function calcWage(person, entries, workDays) {
   if (person.payType === "daily") {
     const paidDays = Math.max(0, wd - lost);
     return { counts, lost, ot, otHours, paidDays, gross: rate * wd, deduction: rate * lost, amount: Math.round(rate * paidDays + ot) };
+  }
+  if (person.payType === "hourly" && shift) {
+    // Only the logged time is paid: no fixed days, so nothing to deduct either.
+    const mins = entries.reduce((m, e) => m + shiftMins(e.timeIn, e.timeOut), 0);
+    const amount = Math.round(mins/60*rate);
+    return { counts, lost:0, ot:0, otHours:0, paidDays:entries.filter(e => e.timeIn && e.timeOut).length, hours:mins/60, gross:amount, deduction:0, amount };
   }
   if (person.payType === "hourly") {
     const dh = Number(person.dailyHours) || 8;
@@ -3273,6 +3303,59 @@ function OTFields({ e, onChange, inp }) {
   );
 }
 
+/** One person's day when they are paid by the clock: type in and out, the overtime is
+ *  worked out. Managers see the hours; the money line is for the owner only. */
+function ShiftLog({ p, e, date, today, shift, workDays, isOwner, inp, onSet }) {
+  const logged = !!(e && e.timeIn && e.timeOut), off = !!e && e.status==="dayoff";
+  const away = e && !logged && ["dayoff","leave_paid","sick","absent","half"].includes(e.status);
+  const [tin,setTin]=useState(logged?e.timeIn:shift.start);
+  const [tout,setTout]=useState(logged?e.timeOut:shift.end);
+  const [open,setOpen]=useState(false);
+  const d = shiftPay(p, shift, workDays, off, tin, tout);
+  const saved = logged && e.timeIn===tin && e.timeOut===tout;
+  const hourly = p.payType==="hourly", ahead = date>today;
+  const save=()=>onSet(off?"dayoff":d.otMins>0?"ot":"work", e?e.reason||"":"", {
+    timeIn:tin, timeOut:tout, hours:Math.round(d.mins/60*1e4)/1e4,
+    otHours:d.otMins?Math.round(d.otMins/60*1e4)/1e4:null, otAmount:d.extra||null });
+  const statusBtn=(on,color)=>({ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:on?color:"var(--soft,#f3f4f6)",color:on?"#fff":"var(--ink2,#374151)" });
+  const lab={ fontSize:12,color:"var(--mute,#6b7280)",marginBottom:4 };
+  const time={ ...inp,fontSize:18,fontWeight:700,height:48,minWidth:0 };
+  return (
+    <div data-shiftlog={p.id}>
+      <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
+        <button onClick={()=>{ if(away||off) onSet(null,""); }} style={statusBtn(!away&&!off,"var(--ok,#16a34a)")}>✅ ມາເຮັດວຽກ</button>
+        {ATT_STATUS.filter(s=>["dayoff","leave_paid","sick","absent"].includes(s.id)).map(s=>{
+          const on=!!e&&e.status===s.id;
+          return <button key={s.id} title={s.en} onClick={()=>{ if(on) return; if(logged&&!window.confirm(`ລຶບເວລາ ${e.timeIn}–${e.timeOut} ຂອງ ${p.name} ແລ້ວປ່ຽນເປັນ ${s.label}?\n\nRemove the logged time and change to ${s.en}?`)) return; onSet(s.id,""); }} style={statusBtn(on,s.color)}>{s.label}</button>;
+        })}
+      </div>
+      {off&&!logged&&!open&&!ahead&&<button onClick={()=>setOpen(true)} style={{ marginTop:10,padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",color:"var(--ink2,#374151)",cursor:"pointer",fontSize:13,fontWeight:600 }}>+ ມາເຮັດວຽກໃນມື້ພັກ / Worked on this day off</button>}
+      {!ahead&&(!away||open)&&(
+        <div style={{ marginTop:12 }}>
+          <div style={{ display:"flex",gap:8,alignItems:"flex-end",flexWrap:"wrap" }}>
+            <label style={{ flex:"1 1 110px",maxWidth:170,minWidth:0 }}><div style={lab}>ເຂົ້າ / In</div><input type="time" aria-label="In" value={tin} onChange={ev=>setTin(ev.target.value)} style={time} /></label>
+            <label style={{ flex:"1 1 110px",maxWidth:170,minWidth:0 }}><div style={lab}>ອອກ / Out</div><input type="time" aria-label="Out" value={tout} onChange={ev=>setTout(ev.target.value)} style={time} /></label>
+            <button disabled={saved||!d.mins} onClick={save} style={{ flex:"1 1 130px",maxWidth:220,height:48,padding:"0 16px",borderRadius:"calc(8px * var(--r,1))",border:"none",fontSize:14,fontWeight:700,cursor:saved||!d.mins?"default":"pointer",background:saved||!d.mins?"var(--soft,#f3f4f6)":"var(--bar,#1a1a2e)",color:saved?"var(--ok,#16a34a)":!d.mins?"var(--faint,#9ca3af)":"var(--gold,#f4d03f)" }}>{saved?"✓ ບັນທຶກແລ້ວ":"ບັນທຶກເວລາ"}</button>
+            {logged&&<button onClick={()=>{ if(window.confirm(`ລຶບເວລາຂອງ ${p.name} ວັນທີ ${date}?\n\nRemove the logged time?`)) onSet(off?"dayoff":null,"",{ timeIn:null,timeOut:null,hours:null,otHours:null,otAmount:null }); }} style={{ height:48,padding:"0 14px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",color:"var(--bad,#dc2626)",cursor:"pointer",fontSize:13,fontWeight:600 }}>ລຶບ</button>}
+          </div>
+          {d.mins>0&&(
+            <div data-shiftsum style={{ marginTop:10,fontSize:13,lineHeight:1.7,color:"var(--ink2,#374151)" }}>
+              <b>ເຮັດວຽກ {hoursText(d.mins)}</b>
+              {d.std>0&&!hourly&&<span style={{ color:"var(--mute,#6b7280)" }}> (ກຳນົດ {hoursText(d.std)})</span>}
+              {d.otMins>0&&<div>ໂອທີ {hoursText(d.otMins)}{isOwner&&<> × {formatKip(Number(shift.otRate)||0)} = <b>{formatKip(d.otPay)}</b></>}</div>}
+              {d.offPay>0&&isOwner&&<div>ເຮັດໃນມື້ພັກ: ຄ່າແຮງ {shift.offTimes} ມື້ = <b>{formatKip(d.offPay)}</b></div>}
+              {hourly&&isOwner&&<div>{hoursText(d.mins)} × {formatKip(p.rate)} = <b>{formatKip(d.pay)}</b></div>}
+              {!hourly&&d.mins<d.std&&<div style={{ color:"var(--amber,#d97706)" }}>ໜ້ອຍກວ່າກຳນົດ {hoursText(d.std-d.mins)} (ບໍ່ຫັກເງິນ) / Short, nothing deducted</div>}
+              {d.mins>10*60&&<div style={{ color:"var(--bad,#dc2626)",fontWeight:700 }}>⚠️ ຫຼາຍກວ່າ 10 ຊົ່ວໂມງ, ກວດ AM/PM ກ່ອນ / Over 10 hours, check AM/PM</div>}
+            </div>
+          )}
+        </div>
+      )}
+      {e&&<input value={e.reason||""} onChange={ev=>onSet(e.status,ev.target.value)} placeholder="ໝາຍເຫດ / Note (optional)" style={{ ...inp,marginTop:10,fontSize:13 }} />}
+    </div>
+  );
+}
+
 function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, onDeleteStaff, onSetAttendance, onSaveCfg, onPostWages }) {
   const today = localDay(new Date());
   const isOwner = role==="owner";   // managers record attendance; pay data is owner-only
@@ -3291,13 +3374,16 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
   const entryFor = (sid,d) => live.find(a=>a.staffId===sid&&a.date===d) || null;
   const workDays = Number(staffCfg.workDays)||STAFF_CFG_DEFAULT.workDays;
 
+  const shiftOf = (sid) => (staffCfg.shifts||{})[sid] || null;
+
   const inp={ width:"100%",padding:"8px 10px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",fontSize:14,boxSizing:"border-box" };
   const card={ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:18,border:"1px solid var(--line,#e5e7eb)",marginBottom:16 };
+  const shiftLog=(p,date,e)=><ShiftLog key={`${p.id}_${date}_${e?`${e.status}${e.timeIn}${e.timeOut}`:""}`} p={p} e={e} date={date} today={today} shift={shiftOf(p.id)} workDays={workDays} isOwner={isOwner} inp={inp} onSet={(status,reason,extra)=>onSetAttendance(p.id,date,status,reason,extra)} />;
 
   // ── wages for the selected month ──
   const monthRows = activePeople.map(p=>{
     const ent = live.filter(a=>a.staffId===p.id && a.date.startsWith(month));
-    return { p, ent, ...calcWage(p, ent, workDays) };
+    return { p, ent, ...calcWage(p, ent, workDays, shiftOf(p.id)) };
   });
   const wageTotal = monthRows.reduce((s,r)=>s+r.amount,0);
   const postedId = `wages-${month}`;
@@ -3305,7 +3391,15 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
 
   const saveStaff=()=>{
     if(!edit.name||!String(edit.rate).length){alert("ໃສ່ຊື່ ແລະ ອັດຕາຄ່າຈ້າງ / Enter a name and a pay rate");return;}
-    onSaveStaff({ ...edit, id:edit.id||genId(), rate:Number(edit.rate)||0, dailyHours:Number(edit.dailyHours)||8 });
+    const { shift, ...rest } = edit, id = edit.id||genId();
+    if(shift&&!shiftMins(shift.start,shift.end)){alert("ໃສ່ເວລາເຂົ້າ ແລະ ເວລາອອກ / Enter the start and finish time");return;}
+    if(shift&&edit.payType!=="hourly"&&!(Number(shift.otRate)>0)){alert("ໃສ່ຄ່າໂອທີຕໍ່ຊົ່ວໂມງ / Enter the overtime pay per hour");return;}
+    onSaveStaff({ ...rest, id, rate:Number(edit.rate)||0, dailyHours:Number(edit.dailyHours)||8 });
+    if(shift||shiftOf(id)){
+      const shifts={ ...(staffCfg.shifts||{}) };
+      if(shift) shifts[id]={ start:shift.start,end:shift.end,otRate:Number(shift.otRate)||0,offTimes:shift.offTimes===""?0:Number(shift.offTimes)||0 }; else delete shifts[id];
+      onSaveCfg({ ...staffCfg, shifts });
+    }
     setEdit(null);
   };
 
@@ -3330,7 +3424,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
       .sort((a,b)=>a.date.localeCompare(b.date)||String(a.staffId).localeCompare(String(b.staffId)))
       .map(a=>{
         const p=people.find(x=>x.id===a.staffId), s=attInfo(a.status);
-        return `<tr><td>${esc(a.date)}</td><td>${esc(p?p.name:a.staffId)}</td><td>${esc(s?`${s.label} / ${s.en}`:a.status)}</td><td>${esc(a.reason||"—")}</td></tr>`;
+        return `<tr><td>${esc(a.date)}</td><td>${esc(p?p.name:a.staffId)}</td><td>${esc(s?`${s.label} / ${s.en}`:a.status)}${a.timeIn&&a.timeOut?` · ${esc(a.timeIn)}–${esc(a.timeOut)} (${hoursText(shiftMins(a.timeIn,a.timeOut))})`:""}</td><td>${esc(a.reason||"—")}</td></tr>`;
       }).join("");
     printReport(`
       <h1>👥 ບັນທຶກພະນັກງານ / Staff attendance record</h1>
@@ -3391,8 +3485,9 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                     <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"var(--mute,#6b7280)" }}> · {p.nameLao}</span>:null}</div>
                     <div style={{ fontSize:11,color:"var(--faint,#9ca3af)" }}>{p.position||"—"}</div>
                   </div>
-                  <div style={{ fontSize:12,fontWeight:700,color:st?st.color:"var(--ok,#16a34a)" }}>{st?`${st.label} / ${st.en}`:"✅ ມາເຮັດວຽກ / Present"}</div>
+                  <div style={{ fontSize:12,fontWeight:700,color:st?st.color:shiftOf(p.id)?"var(--mute,#6b7280)":"var(--ok,#16a34a)" }}>{st?`${st.label} / ${st.en}`:shiftOf(p.id)?"ຍັງບໍ່ບັນທຶກເວລາ / No time yet":"✅ ມາເຮັດວຽກ / Present"}</div>
                 </div>
+                {shiftOf(p.id)?shiftLog(p,day,e):<>
                 <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
                   <button onClick={()=>onSetAttendance(p.id,day,null,"")} title="Present" style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:13,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅ ມາເຮັດວຽກ</button>
                   {ATT_STATUS.map(s=>(
@@ -3405,6 +3500,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                     {st.ot&&<OTFields e={e} onChange={x=>onSetAttendance(p.id,day,e.status,e.reason||"",x)} inp={inp} />}
                   </>
                 )}
+                </>}
               </div>
             );
           })}
@@ -3420,6 +3516,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
             <button onClick={printAttendance} style={{ padding:"9px 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--bar,#1a1a2e)",color:"var(--gold,#f4d03f)",cursor:"pointer",fontSize:13,fontWeight:700 }}>🖨️ ພິມລາຍງານ / Print record</button>
             <div style={{ display:"flex",gap:10,flexWrap:"wrap",flexBasis:"100%",marginTop:4 }}>
               <span style={{ fontSize:11,color:"var(--mute,#6b7280)",display:"flex",alignItems:"center",gap:4 }}><i style={{ width:14,height:14,borderRadius:"calc(3px * var(--r,1))",background:"#dcfce7",border:"1px solid #86efac",display:"inline-block" }} /> ມາເຮັດວຽກ / Present</span>
+              {activePeople.some(p=>shiftOf(p.id))&&<span style={{ fontSize:11,color:"var(--mute,#6b7280)",display:"flex",alignItems:"center",gap:4 }}><i style={{ width:14,height:14,borderRadius:"calc(3px * var(--r,1))",background:"#fde68a",display:"inline-block" }} /> ຍັງບໍ່ບັນທຶກເວລາ / No time yet</span>}
               {ATT_STATUS.map(s=>(
                 <span key={s.id} style={{ fontSize:11,color:"var(--mute,#6b7280)",display:"flex",alignItems:"center",gap:4 }}>
                   <i style={{ width:14,height:14,borderRadius:"calc(3px * var(--r,1))",background:s.color,color:"#fff",fontSize:8,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center" }}>{s.short}</i>{s.label}
@@ -3460,10 +3557,10 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                         const future=date>today;
                         return (
                           <td key={d} style={{ padding:1,borderBottom:"1px solid var(--soft,#f3f4f6)",textAlign:"center" }}>
-                            <button onClick={()=>setCell(isSel?null:{staffId:p.id,date})} title={`${p.name} · ${date}${st?` · ${st.en}`:""}${e&&e.reason?` · ${e.reason}`:""}`}
+                            <button onClick={()=>setCell(isSel?null:{staffId:p.id,date})} title={`${p.name} · ${date}${st?` · ${st.en}`:""}${e&&e.timeIn&&e.timeOut?` · ${e.timeIn}–${e.timeOut}`:""}${e&&e.reason?` · ${e.reason}`:""}`}
                               style={{ width:24,height:24,borderRadius:"calc(4px * var(--r,1))",cursor:"pointer",fontSize:8,fontWeight:700,lineHeight:1,padding:0,
                                 border:isSel?"2px solid var(--bar,#1a1a2e)":"1px solid transparent",
-                                background:st?st.color:(future?"var(--softer,#f9fafb)":"#dcfce7"), color:st?"#fff":"#86efac" }}>
+                                background:st?st.color:(future?"var(--softer,#f9fafb)":shiftOf(p.id)?"#fde68a":"#dcfce7"), color:st?"#fff":"#86efac" }}>
                               {st?st.short:""}
                             </button>
                           </td>
@@ -3487,6 +3584,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                   <div style={{ fontSize:14,fontWeight:700 }}>{p.name} · {cell.date}</div>
                   <button onClick={()=>setCell(null)} style={{ padding:"4px 10px",borderRadius:"calc(6px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✕ ປິດ</button>
                 </div>
+                {shiftOf(p.id)?shiftLog(p,cell.date,e):<>
                 <div style={{ display:"flex",gap:6,flexWrap:"wrap" }}>
                   <button onClick={()=>onSetAttendance(p.id,cell.date,null,"")} style={{ padding:"9px 12px",borderRadius:"calc(8px * var(--r,1))",cursor:"pointer",fontSize:12,fontWeight:700,border:"none",background:!st?"var(--ok,#16a34a)":"var(--soft,#f3f4f6)",color:!st?"#fff":"var(--ink2,#374151)" }}>✅ ມາເຮັດວຽກ</button>
                   {ATT_STATUS.map(s=>(
@@ -3495,6 +3593,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                 </div>
                 {st&&<input value={e.reason||""} onChange={ev=>onSetAttendance(p.id,cell.date,e.status,ev.target.value)} placeholder={st.ot?"ເຫດຜົນ ເຊັ່ນ ວັນອາທິດ/ວັນພັກ · Reason e.g. Sunday / holiday":"ເຫດຜົນ / Reason (optional)"} style={{ ...inp,marginTop:10,fontSize:13 }} />}
                 {st&&st.ot&&<OTFields e={e} onChange={x=>onSetAttendance(p.id,cell.date,e.status,e.reason||"",x)} inp={inp} />}
+                </>}
               </div>
             );
           })()}
@@ -3519,10 +3618,21 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                   <select value={edit.payType} onChange={e=>setEdit({...edit,payType:e.target.value})} style={inp}>{PAY_TYPES.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select></div>
                 <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>{edit.payType==="monthly"?"ເງິນເດືອນ / Salary":edit.payType==="daily"?"ຕໍ່ວັນ / Per day":"ຕໍ່ຊົ່ວໂມງ / Per hour"} (₭) *</div>
                   <input type="number" value={edit.rate} onChange={e=>setEdit({...edit,rate:e.target.value})} style={inp} /></div>
-                {edit.payType==="hourly"&&(
+                {edit.payType==="hourly"&&!edit.shift&&(
                   <div><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>ຊົ່ວໂມງ/ວັນ / Hours per day</div><input type="number" value={edit.dailyHours} onChange={e=>setEdit({...edit,dailyHours:e.target.value})} style={inp} /></div>
                 )}
               </div>
+              <label style={{ display:"flex",alignItems:"center",gap:8,marginTop:12,fontSize:13,cursor:"pointer" }}>
+                <input type="checkbox" data-shifton checked={!!edit.shift} onChange={e=>setEdit({...edit,shift:e.target.checked?{...SHIFT_BLANK}:null})} /> ບັນທຶກເວລາເຂົ້າ-ອອກ ແລະ ໂອທີ / Log start and finish time
+              </label>
+              {edit.shift&&(
+                <div style={{ display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(150px,1fr))",alignItems:"end",gap:10,marginTop:10,padding:12,background:"var(--softer,#f9fafb)",borderRadius:"calc(8px * var(--r,1))" }}>
+                  {[["start","ເວລາເຂົ້າ / Starts","time"],["end","ເວລາອອກ / Finishes","time"],...(edit.payType==="hourly"?[]:[["otRate","ໂອທີຕໍ່ຊົ່ວໂມງ / Overtime per hour (₭) *","number"],["offTimes","ເຮັດໃນມື້ພັກ ຈ່າຍຈັກມື້ / Day off worked: days of pay","number"]])].map(([k,l,t])=>(
+                    <label key={k} style={{ minWidth:0 }}><div style={{ fontSize:11,color:"var(--mute,#6b7280)",marginBottom:4 }}>{l}</div><input type={t} min={t==="number"?0:undefined} data-shift={k} value={edit.shift[k]??""} onChange={e=>setEdit({...edit,shift:{...edit.shift,[k]:e.target.value}})} style={inp} /></label>
+                  ))}
+                  <div style={{ gridColumn:"1/-1",fontSize:12,color:"var(--mute,#6b7280)",lineHeight:1.5 }}>{edit.payType==="hourly"?"ຈ່າຍສະເພາະຊົ່ວໂມງທີ່ບັນທຶກ / Only the logged hours are paid.":`ກຳນົດ ${hoursText(shiftMins(edit.shift.start,edit.shift.end))} ຕໍ່ມື້, ເກີນນັ້ນແມ່ນໂອທີ / ${hoursText(shiftMins(edit.shift.start,edit.shift.end))} a day, anything beyond is overtime.`}</div>
+                </div>
+              )}
               <label style={{ display:"flex",alignItems:"center",gap:8,marginTop:12,fontSize:13,cursor:"pointer" }}>
                 <input type="checkbox" checked={edit.active} onChange={e=>setEdit({...edit,active:e.target.checked})} /> ຍັງເຮັດວຽກຢູ່ / Currently employed
               </label>
@@ -3537,10 +3647,10 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
             <div key={p.id} style={{ ...card,marginBottom:10,padding:14,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,flexWrap:"wrap",opacity:p.active?1:0.55 }}>
               <div>
                 <div style={{ fontSize:14,fontWeight:700 }}>{p.name}{p.nameLao?<span style={{ fontWeight:400,color:"var(--mute,#6b7280)" }}> · {p.nameLao}</span>:null}{!p.active&&<span style={{ fontSize:11,color:"var(--bad,#dc2626)",marginLeft:8 }}>ອອກແລ້ວ / inactive</span>}</div>
-                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:2 }}>{p.position||"—"} · {(PAY_TYPES.find(t=>t.id===p.payType)||PAY_TYPES[0]).label} · {formatKip(p.rate)}{p.payType==="hourly"?"/ຊມ":p.payType==="daily"?"/ວັນ":"/ເດືອນ"}</div>
+                <div style={{ fontSize:11,color:"var(--faint,#9ca3af)",marginTop:2 }}>{p.position||"—"} · {(PAY_TYPES.find(t=>t.id===p.payType)||PAY_TYPES[0]).label} · {formatKip(p.rate)}{p.payType==="hourly"?"/ຊມ":p.payType==="daily"?"/ວັນ":"/ເດືອນ"}{shiftOf(p.id)?` · ${shiftOf(p.id).start}–${shiftOf(p.id).end}${p.payType==="hourly"?"":` · OT ${formatKip(shiftOf(p.id).otRate)}/ຊມ`}`:""}</div>
               </div>
               <div style={{ display:"flex",gap:6 }}>
-                <button onClick={()=>setEdit({...p,rate:String(p.rate)})} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✏️</button>
+                <button onClick={()=>setEdit({...p,rate:String(p.rate),shift:shiftOf(p.id)})} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid var(--line,#e5e7eb)",background:"var(--card,#fff)",cursor:"pointer",fontSize:12 }}>✏️</button>
                 {role==="owner"&&<button onClick={()=>{ if(window.confirm(`ລຶບ ${p.name} ຖາວອນ? ປະຫວັດການມາເຮັດວຽກຈະຫາຍໄປນຳ.\n\nPermanently remove ${p.name}? Their attendance history goes too.\n\nTip: untick "Currently employed" instead to keep the records.`)) onDeleteStaff(p.id); }} style={{ padding:"8px 12px",borderRadius:"calc(8px * var(--r,1))",border:"1px solid #fecaca",background:"#fef2f2",color:"var(--bad,#dc2626)",cursor:"pointer",fontSize:12 }}>🗑️</button>}
               </div>
             </div>
@@ -3579,7 +3689,7 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
                           Object.entries(r.counts).map(([k,n])=>{ const s=attInfo(k); return <span key={k} style={{ display:"inline-block",marginRight:6,color:s.color,whiteSpace:"nowrap" }}>{s.label.split(" ")[0]}{n}</span>; })}
                       </td>
                       <td style={{ padding:"10px 12px",textAlign:"right",color:r.deduction>0?"var(--bad,#dc2626)":"var(--faint,#9ca3af)",whiteSpace:"nowrap" }}>{r.deduction>0?"−"+formatKip(Math.round(r.deduction)):"—"}</td>
-                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.ot>0?"#2563eb":"var(--faint,#9ca3af)",whiteSpace:"nowrap" }}>{r.ot>0?"+"+formatKip(Math.round(r.ot)):"—"}{r.ot>0&&r.otHours>0?<div style={{ fontSize:10,color:"var(--faint,#9ca3af)" }}>{r.otHours}h</div>:null}</td>
+                      <td style={{ padding:"10px 12px",textAlign:"right",color:r.ot>0?"#2563eb":"var(--faint,#9ca3af)",whiteSpace:"nowrap" }}>{r.ot>0?"+"+formatKip(Math.round(r.ot)):"—"}{r.ot>0&&r.otHours>0?<div style={{ fontSize:10,color:"var(--faint,#9ca3af)" }}>{hoursText(r.otHours*60)}</div>:null}{r.hours>0?<div style={{ fontSize:10,color:"var(--faint,#9ca3af)" }}>{hoursText(r.hours*60)}</div>:null}</td>
                       <td style={{ padding:"10px 12px",textAlign:"right",fontWeight:700,whiteSpace:"nowrap" }}>{formatKip(r.amount)}</td>
                     </tr>
                   ))}
@@ -3592,6 +3702,32 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
               </table>
             </div>
           </div>
+
+          {/* Every logged day of the people paid by the clock, so the total can be checked */}
+          {monthRows.filter(r=>shiftOf(r.p.id)).map(r=>{
+            const days=r.ent.filter(e=>e.timeIn&&e.timeOut).sort((a,b)=>a.date.localeCompare(b.date)), hourly=r.p.payType==="hourly";
+            const mins=days.reduce((m,e)=>m+shiftMins(e.timeIn,e.timeOut),0), td={ padding:"8px 12px",whiteSpace:"nowrap" };
+            const money=(e)=>hourly?shiftPay(r.p,shiftOf(r.p.id),workDays,false,e.timeIn,e.timeOut).pay:Number(e.otAmount)||0;
+            return (
+              <div key={r.p.id} data-shiftmonth={r.p.id} style={{ ...card,padding:0,overflow:"hidden" }}>
+                <div style={{ padding:"12px 14px",fontSize:13,fontWeight:700 }}>⏱️ ເວລາເຮັດວຽກ: {r.p.name} — {month}</div>
+                {days.length===0?<div style={{ padding:"0 14px 14px",fontSize:13,color:"var(--faint,#9ca3af)" }}>ຍັງບໍ່ມີເວລາ, ບັນທຶກທີ່ແທັບ 📋 / No time logged yet, add it in the 📋 tab.</div>:(
+                  <div style={{ overflowX:"auto" }}><table style={{ width:"100%",borderCollapse:"collapse",fontSize:13 }}>
+                    <thead><tr style={{ background:"var(--softer,#f9fafb)" }}>{["ວັນທີ","ເຂົ້າ–ອອກ","ຊົ່ວໂມງ",...(hourly?["ຄ່າແຮງ"]:["ໂອທີ","ເງິນເພີ່ມ"])].map((h,i)=><th key={h} style={{ ...td,textAlign:i>1?"right":"left" }}>{h}</th>)}</tr></thead>
+                    <tbody>{days.map(e=>(
+                      <tr key={e.id} style={{ borderTop:"1px solid var(--soft,#f3f4f6)" }}>
+                        <td style={td}>{e.date.slice(8)}/{e.date.slice(5,7)}{e.status==="dayoff"?" 🏖️":""}</td><td style={td}>{e.timeIn}–{e.timeOut}</td>
+                        <td style={{ ...td,textAlign:"right" }}>{hoursText(shiftMins(e.timeIn,e.timeOut))}</td>
+                        {!hourly&&<td style={{ ...td,textAlign:"right" }}>{e.otHours?hoursText(e.otHours*60):"—"}</td>}
+                        <td style={{ ...td,textAlign:"right" }}>{money(e)?formatKip(money(e)):"—"}</td>
+                      </tr>))}
+                      <tr style={{ borderTop:"2px solid var(--line,#e5e7eb)",fontWeight:700 }}><td style={td} colSpan={2}>ລວມ {days.length} ມື້</td><td style={{ ...td,textAlign:"right" }}>{hoursText(mins)}</td>{!hourly&&<td style={{ ...td,textAlign:"right" }}>{r.otHours?hoursText(r.otHours*60):"—"}</td>}<td style={{ ...td,textAlign:"right" }}>{formatKip(days.reduce((a,e)=>a+money(e),0))}</td></tr>
+                    </tbody>
+                  </table></div>
+                )}
+              </div>
+            );
+          })}
 
           {role==="owner" ? (
             <div style={card}>
@@ -6535,8 +6671,11 @@ function PosApp() {
   const setAttendanceEntry=(staffId,date,status,reason,extra)=>{
     const id=`${staffId}_${date}`;
     const prev=attendance.find(a=>a.id===id);
-    const keep=(k)=>extra&&k in extra?extra[k]:(prev?prev[k]??null:null);
-    const row={ id, staffId, date, status:status||(prev?prev.status:"absent"), reason:reason||"", hours:prev?prev.hours:null,
+    // Hours and overtime belong to the status they were typed under: changing it starts
+    // clean, otherwise an overtime amount would stay in the wage without being shown.
+    const same=prev&&!prev.deleted&&prev.status===status;
+    const keep=(k)=>extra&&k in extra?extra[k]:(same?prev[k]??null:null);
+    const row={ id, staffId, date, status:status||(prev?prev.status:"absent"), reason:reason||"", hours:keep("hours"), timeIn:keep("timeIn"), timeOut:keep("timeOut"),
       otHours:keep("otHours"), otAmount:keep("otAmount"), deleted:!status };
     const u=prev?attendance.map(a=>a.id===id?row:a):[...attendance,row];
     setAttendance(u); stor.set("attendance",u); pushAtt(row);
