@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-10";
+const BUILD_VERSION = "2027.01.02-11";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -3510,6 +3510,9 @@ function StaffView({ staff, attendance, staffCfg, expenses, role, onSaveStaff, o
 // decide what is shown, searched, grouped and suggested.
 // ============================================================
 const EXP_LABELS = new Set([...EXPENSE_CATS.fixed,...EXPENSE_CATS.variable].map(c=>c.label));
+// Where the money for an expense came from. Only "till" (entered in ກະ) touches a shift's cash;
+// "bank" and "cash" are notes for the books. Older rows have none.
+const PAID_FROM = [ { id:"bank", label:"🏦 ບັນຊີທະນາຄານ" }, { id:"cash", label:"💵 ເງິນສົດ" }, { id:"till", label:"💸 ຈ່າຍຈາກກະ" } ];
 const catType = (id) => EXPENSE_CATS.fixed.some(c=>c.id===id) ? "fixed" : "variable";
 /** What was bought. Cash taken from the till carries its category in the Lao field, so that one is skipped. */
 const expTitle = (e) => { const lo=String(e.nameLao||"").trim(), en=String(e.name||"").trim(); return lo&&!EXP_LABELS.has(lo) ? lo : en||lo||"—"; };
@@ -3537,8 +3540,8 @@ function expenseHistory(expenses) {
 /** Add a new expense, or change one (`edit`). `hidden`: amounts are locked, so the old one is not shown. */
 function ExpenseForm({ edit, hidden, expenses, onSave, onCancel, onDelete, saved, onTyping }) {
   const today=localDay(new Date());
-  const empty=()=>({ what:"",shop:"",category:"ingredients",amount:"",date:today,month:today.slice(0,7) });
-  const [f,setF]=useState(()=>edit ? { what:expTitle(edit),shop:edit.supplier||"",category:edit.category||"other_var",amount:hidden?"":String(Math.round(edit.amount)||""),date:edit.date||"",month:edit.month||"" } : empty());
+  const empty=()=>({ what:"",shop:"",category:"ingredients",amount:"",paid:"",date:today,month:today.slice(0,7) });
+  const [f,setF]=useState(()=>edit ? { what:expTitle(edit),shop:edit.supplier||"",category:edit.category||"other_var",amount:hidden?"":String(Math.round(edit.amount)||""),paid:edit.paidFrom||"",date:edit.date||"",month:edit.month||"" } : empty());
   const [bad,setBad]=useState({});
   const [twin,setTwin]=useState(null);       // same day and amount already recorded
   const up=(p)=>{ setF(x=>({ ...x,...p })); setBad({}); setTwin(null); onTyping&&onTyping(); };
@@ -3553,18 +3556,18 @@ function ExpenseForm({ edit, hidden, expenses, onSave, onCancel, onDelete, saved
     .sort((a,b)=>(b.shops.has(typedShop)?1:0)-(a.shops.has(typedShop)?1:0)||b.n-a.n).slice(0,6);
 
   const save=()=>{
-    const b={}; if(!f.what.trim()) b.what=1; if(!amt&&!(edit&&hidden)) b.amount=1; if(!f.date&&!f.month) b.date=1;
+    const b={}; if(!f.what.trim()) b.what=1; if(!amt&&!(edit&&hidden)) b.amount=1; if(!edit&&!f.paid) b.paid=1; if(!f.date&&!f.month) b.date=1;
     setBad(b); if(Object.keys(b).length) return;
     const amount=till||(edit&&hidden&&!amt) ? edit.amount : amt, date=f.date||null, moved=!edit||edit.amount!==amount||edit.date!==date;
     const same=moved&&date&&expenses.find(x=>!x.deleted&&x.type!=="transfer"&&x.id!==edit?.id&&x.date===date&&x.amount===amount);
     if(same&&!twin){ setTwin(same); return; }
     const what=f.what.trim(), base={ type:catType(f.category),category:f.category,amount,date,month:f.month||f.date.slice(0,7),supplier:(till?edit.supplier:knownShop&&(!edit||shopKey(edit.supplier)!==typedShop)?knownShop.label:f.shop.trim())||null };
     if(edit){
-      const row={ ...edit,...base }, lo=String(edit.nameLao||"").trim();
+      const row={ ...edit,...base,...(till?{}:{ paidFrom:f.paid||null }) }, lo=String(edit.nameLao||"").trim();
       if(what!==expTitle(edit)) row[lo&&!EXP_LABELS.has(lo)?"nameLao":"name"]=what;
       onSave(row);
     } else {
-      onSave({ id:genId(),name:what,nameLao:what,...base,deleted:false,createdAt:new Date().toISOString() });
+      onSave({ id:genId(),name:what,nameLao:what,...base,paidFrom:f.paid,deleted:false,createdAt:new Date().toISOString() });
       setF(x=>({ ...empty(),category:x.category,date:x.date,month:x.month }));  // the next bill is usually the same day
     }
     setTwin(null);
@@ -3606,6 +3609,14 @@ function ExpenseForm({ edit, hidden, expenses, onSave, onCancel, onDelete, saved
         {till&&warn("ຈ່າຍຈາກເງິນສົດໃນກະ: ປ່ຽນຈຳນວນ ແລະ ວັນທີບໍ່ໄດ້ ເພາະຈະເຮັດໃຫ້ຍອດເງິນສົດຂອງກະຜິດ")}
         {!till&&amt>0&&amt<1000&&warn("⚠️ ຕ່ຳກວ່າ 1,000 ₭ — ລືມໃສ່ສູນບໍ?")}
       </div>
+      {!till&&<div role="group" aria-label="paid from">
+        <div style={lab}>ຈ່າຍຈາກ / Paid from</div>
+        <div style={{ display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8 }}>
+          {PAID_FROM.slice(0,2).map(p=>{ const on=f.paid===p.id; return <button key={p.id} type="button" aria-pressed={on} onClick={()=>up({ paid:p.id })} style={{ minHeight:48,padding:"6px 8px",borderRadius:"calc(8px * var(--r,1))",border:on?"2px solid var(--bar,#1a1a2e)":bad.paid?"2px solid var(--bad,#dc2626)":"1px solid var(--line2,#d1d5db)",background:on?"var(--bar,#1a1a2e)":"var(--card,#fff)",color:on?"var(--gold,#f4d03f)":"var(--ink2,#374151)",fontWeight:on?700:500,fontSize:15,cursor:"pointer",fontFamily:"inherit" }}>{p.label}</button>; })}
+        </div>
+        {bad.paid&&note("ເລືອກກ່ອນວ່າຈ່າຍຈາກໃສ")}
+        {f.paid==="cash"&&warn("ຖ້າເອົາເງິນຈາກລິ້ນຊັກຂອງກະ ໃຫ້ບັນທຶກຢູ່ໜ້າ ກະ → ຈ່າຍອອກ ແທນ. ຢ່າບັນທຶກສອງບ່ອນ")}
+      </div>}
       {!till&&<div>
         <div style={{ display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8 }}>
           <label style={lab}>📅 ວັນທີ / Date<input type="date" value={f.date} onChange={e=>up({ date:e.target.value,month:(e.target.value||"").slice(0,7)||f.month })} style={{ ...inp("date"),marginTop:4,fontWeight:400 }} /></label>
@@ -3632,7 +3643,7 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
   const K = (v) => maskKip(masked, v);
   const [sel,setSel]=useState(()=>localDay(new Date()).slice(0,7));
   const [tab,setTab]=useState(()=>stor.get("acctTab","list"));
-  const [find,setFind]=useState(""), [fCat,setFCat]=useState(""), [fShop,setFShop]=useState(""), [bySize,setBySize]=useState(false);
+  const [find,setFind]=useState(""), [fCat,setFCat]=useState(""), [fShop,setFShop]=useState(""), [fPaid,setFPaid]=useState(""), [bySize,setBySize]=useState(false);
   const [adding,setAdding]=useState(false), [editing,setEditing]=useState(null), [saved,setSaved]=useState(null);
   const side=useWindowSize().width>=1000&&!phone;   // room for the form beside the list
   const allCats=[...EXPENSE_CATS.fixed,...EXPENSE_CATS.variable];
@@ -3669,16 +3680,18 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
   const totalExpAll=sortedCats.reduce((s,c)=>s+c.total,0);
   // ── Expense list: one day after another, with what was spent that day ──
   const shopsHere=expenseHistory(monthExp).shops;
+  const paidHere=[...PAID_FROM,{ id:"none",label:"ຍັງບໍ່ລະບຸ" }].map(p=>({ ...p,n:monthExp.filter(e=>(e.paidFrom||"none")===p.id).length })).filter(p=>p.n||p.id===fPaid);
   const q=plainText(find), digits=find.replace(/[,.\s₭]/g,""), byNumber=/^\d{3,}$/.test(digits);
   const shown=monthExp.filter(e=>{
     if(fCat&&e.category!==fCat) return false;
     if(fShop&&(e.paidFrom==="till"||shopKey(e.supplier)!==fShop)) return false;
+    if(fPaid&&(e.paidFrom||"none")!==fPaid) return false;
     if(!q) return true;
     return plainText([e.name,e.nameLao,e.supplier,allCats.find(c=>c.id===e.category)?.label,e.date&&fmtDate(e.date)].filter(Boolean).join(" ")).includes(q)||(byNumber&&!masked&&String(Math.round(e.amount)).includes(digits));
   });
-  const shownTotal=shown.reduce((s,e)=>s+e.amount,0), filtering=!!(q||fCat||fShop), big=bySize&&!masked;
+  const shownTotal=shown.reduce((s,e)=>s+e.amount,0), filtering=!!(q||fCat||fShop||fPaid), big=bySize&&!masked;
   const groups=[]; (big?[...shown].sort((a,b)=>b.amount-a.amount):shown).forEach(e=>{ const k=big?"size":e.date||""; let g=groups.find(x=>x.k===k); if(!g) groups.push(g={ k,rows:[],sum:0 }); g.rows.push(e); g.sum+=e.amount; });
-  const clearFind=()=>{ setFind(""); setFCat(""); setFShop(""); };
+  const clearFind=()=>{ setFind(""); setFCat(""); setFShop(""); setFPaid(""); };
   const cardBox={ background:"var(--card,#fff)",borderRadius:"calc(12px * var(--r,1))",padding:16,border:"1px solid var(--line,#e5e7eb)",boxSizing:"border-box",minWidth:0 };
   const pickBox=(on)=>({ flex:"1 1 130px",minWidth:0,minHeight:44,padding:"6px 10px",borderRadius:"calc(8px * var(--r,1))",border:on?"2px solid var(--bar,#1a1a2e)":"1px solid var(--line2,#d1d5db)",background:"var(--card,#fff)",color:"var(--ink2,#374151)",fontSize:14,fontWeight:on?700:500,fontFamily:"inherit" });
   const addBox=(
@@ -3698,6 +3711,7 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
       <div style={{ display:"flex",gap:8,flexWrap:"wrap",marginBottom:6 }}>
         <select aria-label="category" value={fCat} onChange={e=>setFCat(e.target.value)} style={pickBox(fCat)}><option value="">ທຸກໝວດ</option>{sortedCats.map(c=><option key={c.id} value={c.id}>{c.label} ({c.items.length})</option>)}</select>
         <select aria-label="shop" value={fShop} onChange={e=>setFShop(e.target.value)} style={pickBox(fShop)}><option value="">ທຸກຮ້ານ</option>{shopsHere.map(s=><option key={s.key} value={s.key}>{s.label} ({s.n})</option>)}</select>
+        <select aria-label="paid from" value={fPaid} onChange={e=>setFPaid(e.target.value)} style={pickBox(fPaid)}><option value="">ຈ່າຍຈາກ: ທັງໝົດ</option>{paidHere.map(p=><option key={p.id} value={p.id}>{p.label} ({p.n})</option>)}</select>
         {!masked&&<select aria-label="order" value={bySize?"size":"day"} onChange={e=>setBySize(e.target.value==="size")} style={pickBox(bySize)}><option value="day">ລຽງຕາມວັນ</option><option value="size">ຈ່າຍຫຼາຍກ່ອນ</option></select>}
         {filtering&&<button onClick={clearFind} style={{ minHeight:44,padding:"0 14px",borderRadius:"calc(8px * var(--r,1))",border:"none",background:"var(--soft,#f3f4f6)",color:"var(--ink2,#374151)",fontWeight:600,fontSize:14,cursor:"pointer",fontFamily:"inherit" }}>✕ ເບິ່ງທັງໝົດ</button>}
       </div>
@@ -3714,7 +3728,7 @@ function AccountingView({ phone, sales, expenses, masked, onToggleNumbers, onAdd
               <div key={e.id} data-row={e.id} style={{ display:"flex",alignItems:"center",gap:10,padding:"8px 4px 8px 10px",borderBottom:"1px solid var(--soft,#f3f4f6)",background:saved?.id===e.id?"#f0fdf4":"transparent" }}>
                 <div style={{ flex:1,minWidth:0,overflowWrap:"anywhere" }}>
                   <div style={{ fontSize:15,fontWeight:600,lineHeight:1.45 }}>{title}</div>
-                  <div style={{ fontSize:13,color:"var(--mute,#6b7280)",lineHeight:1.5 }}>{big&&e.date?`${fmtDate(e.date)} · `:""}{allCats.find(c=>c.id===e.category)?.label||"—"}{sub.length?` · ${sub.join(" · ")}`:""}{e.paidFrom==="till"?" · ຈ່າຍຈາກກະ":""}</div>
+                  <div style={{ fontSize:13,color:"var(--mute,#6b7280)",lineHeight:1.5 }}>{big&&e.date?`${fmtDate(e.date)} · `:""}{allCats.find(c=>c.id===e.category)?.label||"—"}{sub.length?` · ${sub.join(" · ")}`:""}{e.paidFrom?` · ${PAID_FROM.find(p=>p.id===e.paidFrom)?.label||""}`:""}</div>
                 </div>
                 <div style={{ fontSize:16,fontWeight:700,whiteSpace:"nowrap",color:"var(--ink,#1a1a2e)" }}>{K(e.amount)}</div>
                 <button onClick={()=>{ setSaved(null); setEditing(e); }} aria-label={`ແກ້ ${title}`} style={{ width:44,height:44,flexShrink:0,border:"1px solid var(--line,#e5e7eb)",borderRadius:"calc(8px * var(--r,1))",background:"var(--card,#fff)",color:"var(--ink2,#374151)",fontSize:16,cursor:"pointer",padding:0 }}>✏️</button>
