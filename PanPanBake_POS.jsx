@@ -13,7 +13,7 @@ import { pushSupported, enablePush, disablePush, ensurePush, sendSalePush } from
 // Bump this on every deploy so each device can confirm (Admin → ⚙️ ລະບົບ) which
 // build it is actually running. If the printed receipt is still wrong but this
 // version is current on the tablet, the problem is the print code, not caching.
-const BUILD_VERSION = "2027.01.02-12";
+const BUILD_VERSION = "2027.01.02-13";
 const DEFAULT_SHOP_INFO = {
   name: "Pan Pan Bake", nameLao: "ຮ້ານ ແປນ ແປນ ເບກ",
   address: "ບ້ານທົ່ງສະໜາມ, ເມືອງຈັນທະບູລີ", addressEn: "Thongsanag Village, Chanthabouly District",
@@ -808,6 +808,29 @@ function receiptText(order, shopInfo) {
   return t;
 }
 
+// The way back from a page being printed. Normally the print window closing brings the app
+// back, but an iPhone may never say so: on iOS 27.0–27.2 a home-screen app opens no print
+// window and sends no event at all (WebKit 327504), which left staff stuck on the slip.
+// iPhone and iPad get a button, left off the paper by @media print. The tablet's print path
+// ignores that rule and would print the button, so there a tap on the slip does the same.
+const isAppleTouch = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+function addPrintExit(root, back) {
+  const born = Date.now();
+  root.addEventListener("click", () => { if (Date.now() - born > 1500) back(); });
+  if (!isAppleTouch()) return;
+  const bar = document.createElement("div");
+  bar.id = "ppb-print-bar";
+  bar.setAttribute("style", "position:sticky;top:0;z-index:10;box-sizing:border-box;max-width:calc(100vw - 24px);padding:calc(8px + env(safe-area-inset-top, 0px)) 0 12px;margin-bottom:12px;background:#fff;border-bottom:1px solid #d1d5db;text-align:center;font-family:'Noto Sans Lao',sans-serif");
+  bar.innerHTML = `<style>@media print{#ppb-print-bar{display:none!important}}</style>
+    <button type="button" style="width:100%;max-width:420px;min-height:52px;border:none;border-radius:12px;background:#1a1a2e;color:#f4d03f;font-size:18px;font-weight:700;font-family:inherit;cursor:pointer">← ກັບໄປ POS</button>
+    <div data-hint style="display:none;font-size:14px;line-height:1.5;margin-top:8px">ໜ້າພິມບໍ່ເປີດ? ອັບເດດ iOS ຂອງ iPhone ກ່ອນ ຫຼື ເປີດ POS ໃນ Safari ເພື່ອພິມ</div>`;
+  bar.querySelector("button").addEventListener("click", (e) => { e.stopPropagation(); back(); });
+  root.prepend(bar); // on top: the slip has the paper's width, so a bar fixed to the bottom can fall off a phone screen
+  let opened = false;
+  window.addEventListener("beforeprint", () => { opened = true; }, { once:true });
+  setTimeout(() => { if (!opened) bar.querySelector("[data-hint]").style.display = "block"; }, 4000);
+}
+
 function printReceipt(order, shopInfo) {
   const cfg = stor.get("printerConfig", PRINTER_DEFAULT);
 
@@ -992,10 +1015,11 @@ ${dlvFee(order) > dlvShop(order) ? `<div class="row subtotal"><span>ຄ່າຈ
   window.addEventListener("afterprint", guardedRestore);
   window.addEventListener("focus", guardedRestore);
   document.addEventListener("visibilitychange", onVis);
+  addPrintExit(rootEl, restore);
 
   let fired = false;
   const fire = () => {
-    if (fired) return;
+    if (fired || restored) return; // already sent back to the app
     fired = true;
     hideAll(); // re-hide in case a re-render added a new layer since we first hid
     window.scrollTo(0, 0);
@@ -5196,7 +5220,8 @@ function printReport(innerHtml) {
   const restore = () => { if (restored) return; restored = true; hidden.forEach(([el, d]) => { el.style.display = d; }); document.getElementById("ppb-print-style")?.remove(); document.getElementById("ppb-print-root")?.remove(); window.removeEventListener("afterprint", onEnd); window.removeEventListener("focus", onEnd); };
   const onEnd = () => { if (t0 && Date.now() - t0 > 1200) setTimeout(restore, 300); };
   window.addEventListener("afterprint", onEnd); window.addEventListener("focus", onEnd);
-  setTimeout(() => { t0 = Date.now(); try { window.print(); } catch (e) { restore(); return; } setTimeout(restore, 180000); }, 200);
+  addPrintExit(root, restore);
+  setTimeout(() => { if (restored) return; t0 = Date.now(); try { window.print(); } catch (e) { restore(); return; } setTimeout(restore, 180000); }, 200);
 }
 
 function ReportView({ sales, masked, onToggleNumbers }) {
